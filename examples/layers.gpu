@@ -1,0 +1,7 @@
+canvas(640, 360)
+fn noise(uv) = .5 + .5 * sin(uv.x * 48 + time * 4)
+fn xLayer(uv) = sample(noise, uv).r
+fn yLayer(uv) = sample(noise, uv.yx).r
+on frame
+  let tint = (.2, .45 + .25 * sin(time), .9)
+  draw screen with uv -> tint * (sample(xLayer, uv).r + sample(yLayer, uv).r) / 2

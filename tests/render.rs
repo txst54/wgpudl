@@ -16,6 +16,9 @@ fn check(src: &str) -> R<()> {
 #[test]
 fn script_rendering() {
     check(include_str!("../examples/rings.gpu")).unwrap();
+    let mut layers = Vm::new(parse(include_str!("../examples/layers.gpu"), &builtins::find).unwrap());
+    layers.main().unwrap();
+    layers.fire("frame", "").unwrap();
     check(include_str!("../examples/waves.gpu")).unwrap();
     check(include_str!("../examples/menger.gpu")).unwrap();
     check("let cam = camera(), cube = box()\nfn paint(normal) = abs(normal.xyz)\ndraw cube with paint\n").unwrap();
@@ -28,4 +31,11 @@ fn errors_point_at_script() {
     assert!(e.msg.contains("cycle"), "{e:?}");
     let e = check("fn a(missing) = missing\ndraw screen with a\n").unwrap_err();
     assert!(e.msg.contains("missing"));
+}
+
+#[test]
+fn local_render_functions() {
+    check("for i in 2\n  let tint = (i,0,1)\n  draw screen with uv -> tint * uv.x\n").unwrap();
+    check("class Ink(tint)\n  fn paint(uv) = tint * uv.x\nlet ink = Ink((1,0,0))\ndraw screen with ink.paint\n")
+        .unwrap();
 }

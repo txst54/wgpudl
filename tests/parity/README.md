@@ -73,3 +73,12 @@ Run one browser at a time for comparable timings.
 
 `ref-cloth.patch` makes `build_diamonds` return edges in first-seen order instead of
 HashMap order. Ports of the cloth app must use that order too.
+
+## Reading the results
+
+`node tests/parity/examples.mjs` renders the single-file examples twice with
+different clock values. It checks for visible shading, movement and browser errors.
+The port scenarios compare the canvas with each original, including camera and
+pointer input. The Menger reference page also contains the course test runner.
+Its DOM text is absent in the port. The cloth reference is the particle simulation
+at `/particle/`, with deterministic edge order from the patch above.

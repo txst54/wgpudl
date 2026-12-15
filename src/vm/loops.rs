@@ -98,14 +98,26 @@ impl Plan {
 
 impl Vm {
     pub(super) fn capture(&mut self, p: &Place, fp: usize) -> R<V> {
+        self.stage_capture(p, fp, &[])
+    }
+    pub(super) fn stage_capture(&mut self, p: &Place, fp: usize, stages: &[V]) -> R<V> {
         match p {
+            Place::Captured(i, k) | Place::Receiver(i, k) => {
+                let Some(V::Fn(c)) = stages.get(*i) else { return self.err("missing shader function") };
+                let v = if matches!(p, Place::Captured(..)) {
+                    c.caught.get(*k).cloned()
+                } else {
+                    c.this.as_ref().and_then(|o| o.fields.borrow().get(*k).cloned())
+                };
+                v.ok_or_else(|| Error::new(0, "missing captured variable"))
+            }
             Place::Global(k) => self.eval(&E::Global(*k), fp),
             Place::Derived(k) => self.derive(*k),
             Place::Local(k) => self.eval(&E::Local(*k), fp),
             Place::Field(k) => self.eval(&E::Field(*k), fp),
             Place::Var(n) => Ok(self.var(n)),
             Place::Member(p, n) => {
-                let o = self.capture(p, fp)?;
+                let o = self.stage_capture(p, fp, stages)?;
                 self.member(&o, n, crate::lang::parse::swizzle(n))
             }
         }

@@ -37,7 +37,7 @@ Run `python3 -m http.server 8000` from the app directory. Open [localhost:8000](
 
 ## One function can run in multiple places
 
-[Waves](examples/waves.gpu) uses `wave` in the vertex and fragment stages. Run it by serving this repository and opening [/examples/](http://localhost:8000/examples/). [Rings](examples/rings.gpu) samples a shared pass twice. [Menger](examples/menger.gpu) includes the geometry, shading and controls in one file.
+[Waves](examples/waves.gpu) uses `wave` in the vertex and fragment stages. Run it by serving this repository and opening [/examples/](http://localhost:8000/examples/). [Rings](examples/rings.gpu) samples a shared pass twice. [Layers](examples/layers.gpu) shares one source pass between two consumers and captures a local tint. [Menger](examples/menger.gpu) includes the geometry, shading and controls in one file.
 
 ```text
 let cam = camera(eye: (2, 2, 3)), sheet = grid(96, size: 4)

@@ -13,13 +13,13 @@ use std::collections::HashSet;
 #[derive(Default)]
 pub(super) struct Cache {
     shaders: HashMap<String, Rc<Render>>,
-    images: HashMap<usize, V>,
+    images: HashMap<(usize, usize), V>,
 }
 
 #[derive(Default)]
 struct Graph {
     active: HashSet<usize>,
-    done: HashSet<usize>,
+    done: HashMap<usize, (V, V)>,
 }
 
 fn error(s: impl Into<String>) -> Error {
@@ -51,8 +51,8 @@ impl Vm {
         let defs = with
             .iter()
             .map(|v| match v {
-                V::Fn(c) if c.caught.is_empty() && c.this.is_none() => Ok(c.def.clone()),
-                _ => Err(error("render stages must be script functions without local captures")),
+                V::Fn(c) => Ok(c.def.clone()),
+                _ => Err(error("use either script functions or shader files for a draw")),
             })
             .collect::<R<Vec<_>>>()?;
         let screen = matches!(what,V::Str(s) if &**s=="screen");
@@ -90,10 +90,14 @@ impl Vm {
         if let Some(r) = &cached {
             let mut fits = true;
             for i in &r.inputs {
-                let v = self.capture(&i.place, fp)?;
-                if !matches!(i.ty, T::L(_)) {
-                    fits &= i.fits(loops::ty(&v))
-                }
+                let v = self.stage_capture(&i.place, fp, with)?;
+                fits &= match (&v, i.ty) {
+                    (V::List(l), T::L(crate::kernel::El::Vec(n, _))) => {
+                        matches!(&*l.data.borrow(),Items::Vecs(m,_) if *m==n)
+                    }
+                    (V::List(l), T::L(crate::kernel::El::Num(_))) => matches!(&*l.data.borrow(), Items::Nums(_)),
+                    _ => i.fits(loops::ty(&v)),
+                };
                 captures.push(v)
             }
             if !fits {
@@ -104,25 +108,29 @@ impl Vm {
             Some(s) => s,
             None => {
                 let s = Rc::new(compile(&defs, &attrs, camera, &mut |p| {
-                    let v = self.capture(p, fp)?;
+                    let v = self.stage_capture(p, fp, with)?;
                     let t = loops::ty(&v);
                     Ok((v, t))
                 })?);
                 if self.gpu.is_none() {
                     crate::shader::compile_wgsl(&s.wgsl).map_err(error)?;
                 }
-                captures = s.inputs.iter().map(|i| self.capture(&i.place, fp)).collect::<R<_>>()?;
+                captures = s.inputs.iter().map(|i| self.stage_capture(&i.place, fp, with)).collect::<R<_>>()?;
                 self.shaders.shaders.insert(key, s.clone());
                 s
             }
         };
         let mut textures = vec![];
         for p in &shader.textures {
-            let v = self.capture(p, fp)?;
+            let v = self.stage_capture(p, fp, with)?;
             if let V::Fn(c) = &v {
-                let child = Rc::as_ptr(&c.def) as usize;
+                let child = Rc::as_ptr(c) as usize;
+                if let Some((_, image)) = graph.done.get(&child) {
+                    textures.push(image.clone());
+                    continue;
+                }
                 let (w, h) = to.and_then(|v| v.downcast::<TargetSpec>()).map_or(self.host.size, |t| (t.w, t.h));
-                let image = self.shaders.images.entry(child).or_default();
+                let image = self.shaders.images.entry((Rc::as_ptr(&c.def) as usize, graph.done.len())).or_default();
                 if !image.downcast::<TargetSpec>().is_some_and(|t| (t.w, t.h) == (w, h)) {
                     *image = V::native(TargetSpec {
                         id: fresh_id(),
@@ -136,10 +144,9 @@ impl Vm {
                     });
                 }
                 let image = image.clone();
-                if !graph.done.contains(&child) {
-                    self.render_stage(&V::str("screen"), &[v], &[], Some(&image), fp, graph)?;
-                    graph.done.insert(child);
-                }
+                self.render_stage(&V::str("screen"), std::slice::from_ref(&v), &[], Some(&image), fp, graph)?;
+                // Keep the closure alive while its address identifies a node.
+                graph.done.insert(child, (v, image.clone()));
                 textures.push(image);
             } else if v.downcast::<TargetSpec>().is_some() || v.downcast::<crate::gpu::TexSpec>().is_some() {
                 textures.push(v)

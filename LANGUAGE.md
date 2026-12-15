@@ -104,7 +104,7 @@ Use `draw shape with paint` for the default transform. With two functions the fi
 - A color function returns grayscale, RGB, or RGBA. On `screen`, `uv` runs from (0,0) at the top left to (1,1) at the bottom right. `pos` is the 2D clip position.
 - Read globals, derived values, clock values and object fields directly. They are captured when the draw runs. Shared helper functions specialize to their argument types. The same helper can also run on the CPU or in `gpu for`.
 - `sample(image, uv)` returns RGBA from a texture or color target at mip level zero. When `image` names a function, it runs as a fullscreen pass at the destination size. Its RGBA16F output is shared by all its consumers in that draw. Dependencies run before their consumers. Cycles are an error. Use explicit targets or external shader pass chains for history.
-- Render functions use the GPU math subset. They cannot write storage, capture function-local closures, or launch draws. For explicit interpolation modes, depth textures, or multiple render targets, supply WGSL or GLSL.
+- Render functions use the GPU math subset. An inline shader such as `draw screen with uv -> tint * uv.x` can capture a local `tint`. A method used as a render stage can read its receiver’s fields. Use ordinary named functions for nested math calls. Render functions cannot write storage or launch draws. For explicit interpolation modes, depth textures, or multiple render targets, supply WGSL or GLSL.
 
 ## External shaders and draws
 
@@ -199,7 +199,6 @@ pub async fn init_sketch(canvas: web_sys::HtmlCanvasElement, now_ms: f64)
     -> Result<App, String>
 {
     let mut app = App::new("app.gpu".into(), include_str!("app.gpu").into())?;
-    app.file("shaders/pulse.frag".into(), include_bytes!("shaders/pulse.frag").to_vec());
     app.start(canvas, now_ms).await?;
     Ok(app)
 }

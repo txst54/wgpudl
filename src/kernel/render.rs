@@ -47,7 +47,7 @@ pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], camera: bool, get: G
                     Ok(x(format!("a_{}", attrs[i].0), attrs[i].1))
                 })
                 .collect::<R<Vec<_>>>()?;
-            g.invoke(v, args)?
+            g.invoke(v, args, Some(0))?
         } else {
             x("a_pos", attrs[pos].1)
         };
@@ -67,7 +67,7 @@ pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], camera: bool, get: G
                 Ok(x(format!("v.p{i}"), attrs[i].1))
             })
             .collect::<R<Vec<_>>>()?;
-        let color = g.invoke(fragment, args)?;
+        let color = g.invoke(fragment, args, Some(stages.len() - 1))?;
         let rgba = match color.t {
             T::V(4) => color.s,
             T::V(3) => format!("vec4f({},1.0)", color.s),

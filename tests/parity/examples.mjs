@@ -10,7 +10,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wgpudl-'))
 const browser = await launch({})
 try {
   fs.symlinkSync(path.join(root, 'dist'), path.join(dir, 'dist'), 'dir')
-  for (const name of ['rings', 'waves']) {
+  for (const name of ['rings', 'waves', 'layers']) {
     fs.copyFileSync(path.join(root, 'examples', name + '.gpu'), path.join(dir, 'app.gpu'))
     fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><script type="module" src="dist/wgpudl.js"></script><gpu-app src="app.gpu"></gpu-app>')
     const { shots, log } = await runScenario(browser, dir, [

@@ -23,6 +23,8 @@ pub enum Place {
     Derived(usize),
     Local(usize),
     Field(usize),
+    Captured(usize, usize),
+    Receiver(usize, usize),
     Var(Name),
     Member(Box<Place>, Name),
 }
@@ -171,6 +173,8 @@ type Get<'a> = &'a mut dyn FnMut(&Place) -> R<(V, T)>;
 struct Gen<'a> {
     get: Get<'a>,
     textures: Option<Vec<Place>>,
+    stage: Option<usize>,
+    captures: HashMap<(usize, usize), usize>,
     inputs: Vec<Input>,
     /// The same list's accesses as of the last pass; decides how this pass spells them.
     seen: Vec<Access>,
@@ -192,6 +196,8 @@ struct Gen<'a> {
 fn generator(get: Get, own: HashSet<usize>) -> Gen {
     Gen {
         textures: None,
+        stage: None,
+        captures: HashMap::new(),
         get,
         inputs: vec![],
         seen: vec![],
@@ -334,6 +340,8 @@ impl Gen<'_> {
             E::Global(g) => Place::Global(*g),
             E::Derived(g) => Place::Derived(*g),
             E::Field(k) if self.inst == 0 => Place::Field(*k),
+            E::Field(k) => Place::Receiver(self.stage?, *k),
+            E::Local(k) if self.inst != 0 => Place::Captured(self.stage?, *self.captures.get(&(self.inst, *k))?),
             E::Var(n) => Place::Var(n.clone()),
             E::Local(k) if self.inst == 0 && !self.own.contains(k) => Place::Local(*k),
             E::Member(o, n, _) => Place::Member(Box::new(self.place(o)?), n.clone()),
@@ -998,12 +1006,15 @@ impl Gen<'_> {
                 _ => return err(format!("`{}` needs `{n}`", d.name)),
             });
         }
-        self.invoke(&d, args)
+        if !c.caught.is_empty() || c.this.is_some() {
+            return err("use a named helper function for nested GPU calls");
+        }
+        self.invoke(&d, args, None)
     }
 
-    fn invoke(&mut self, d: &Rc<FnDef>, args: Vec<X>) -> R<X> {
+    fn invoke(&mut self, d: &Rc<FnDef>, args: Vec<X>, stage: Option<usize>) -> R<X> {
         // one copy per combination of argument types, and of which elements the arguments index
-        let key = format!("{:p} {:?}", Rc::as_ptr(&d), args.iter().map(|a| (a.t, a.o)).collect::<Vec<_>>());
+        let key = format!("{stage:?} {:p} {:?}", Rc::as_ptr(d), args.iter().map(|a| (a.t, a.o)).collect::<Vec<_>>());
         let id = match self.insts.iter().position(|k| *k == key) {
             Some(i) => i,
             None => {
@@ -1017,6 +1028,10 @@ impl Gen<'_> {
                 return err(format!("`{}` calls itself, which the GPU cannot do", d.name));
             }
             let outer = std::mem::replace(&mut self.inst, id);
+            let outer_stage = std::mem::replace(&mut self.stage, stage);
+            for (index, (_, slot)) in d.captures.iter().enumerate() {
+                self.captures.insert((id, *slot), index);
+            }
             self.depth += 1;
             let mut body = String::new();
             let mut head = vec![];
@@ -1027,6 +1042,7 @@ impl Gen<'_> {
             self.block(&d.body, &mut body)?;
             self.depth -= 1;
             self.inst = outer;
+            self.stage = outer_stage;
             let ret = self.rets.get(&id).copied();
             if let Some(t) = ret {
                 if !matches!(d.body.last(), Some(St { s: S::Return(_), .. })) {
