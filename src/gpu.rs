@@ -40,6 +40,7 @@ pub struct Target {
 
 /// `target(w, h, format:, count:, depth:)` before the device exists: created on first use.
 pub struct TargetSpec {
+    pub layout: Option<crate::lang::ast::Type>,
     pub id: u64,
     pub w: u32,
     pub h: u32,
@@ -88,6 +89,9 @@ macro_rules! native {
         }
     };
 }
+/// A single plane of a script pass, resolved lazily with the rest of its target.
+pub(crate) struct Attachment(pub V, pub usize);
+native!(Attachment, "attachment", |_s, _n| None);
 native!(TargetSpec, "target", |s, n| match n {
     "width" => Some(V::Num(s.w as f64)),
     "height" => Some(V::Num(s.h as f64)),
@@ -420,6 +424,10 @@ impl Gpu {
     }
 
     fn texture(&mut self, v: &V, kind: TexKind, host: &Host) -> G<Rc<Tex>> {
+        if let Some(Attachment(image, index)) = v.downcast::<Attachment>() {
+            let t = self.target(Some(image), host)?;
+            return t.colors.get(*index).cloned().ok_or("missing pass attachment".into());
+        }
         if let Some(t) = v.downcast::<TargetSpec>() {
             let t = self.target(Some(v), host).map(|r| (r, t))?.0;
             return if kind == TexKind::Depth || t.colors.is_empty() {

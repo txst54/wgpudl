@@ -261,6 +261,7 @@ pub static TABLE: &[Builtin] = &[
     }),
     // gpu resources
     f("buffer", |_, a| Ok(V::native(Buf { id: fresh_id(), count: a.num(0, "count")? as usize }))),
+    f("history", |_, a| a.err("history is available in render functions")),
     f("previous", |_, a| a.err("previous is available in sampled pass functions")),
     f("sample", |_, a| a.err("sample is available in render functions")),
     f("texture", texture),
@@ -556,11 +557,25 @@ fn target(vm: &mut Vm, a: &CallArgs) -> R<V> {
         Some(V::List(l)) => l.data.borrow().iter().map(|v| one(&v)).collect::<R<_>>()?,
         Some(v) => vec![one(v)?],
     };
+    let layout = if let Some(v) = a.get(99, "layout") {
+        if a.get(2, "format").is_some() {
+            return a.err("layout determines the target format");
+        }
+        let V::Fn(f) = v else { return a.err("layout needs a function with a record or array return type") };
+        let Some(layout) = crate::kernel::outputs::Layout::from_return(f.def.return_type.as_ref())? else {
+            return a.err("layout needs a function with a record or array return type");
+        };
+        formats = layout.formats;
+        Some(layout.ty)
+    } else {
+        None
+    };
     let only_depth = formats == [wgpu::TextureFormat::Depth32Float];
     if only_depth {
         formats.clear()
     }
     Ok(V::native(TargetSpec {
+        layout,
         id: fresh_id(),
         w,
         h,

@@ -1224,6 +1224,13 @@ impl Parser<'_> {
             let line = self.line();
             if self.op("(") {
                 let a = self.args()?;
+                if matches!(&e,E::Lit(V::Builtin(b)) if matches!((self.builtin)("history"), Some(V::Builtin(h)) if h==*b))
+                {
+                    let [E::Global(g), _] = a.pos.as_slice() else {
+                        return self.err("history needs a named pass and a vec2");
+                    };
+                    self.prog.history.insert(*g);
+                }
                 e = E::Call(Box::new(e), a, line)
             } else if self.op("[") {
                 let i = self.expr()?;

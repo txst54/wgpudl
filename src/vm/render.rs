@@ -4,6 +4,7 @@ use crate::{
     geo::Mesh,
     gpu::TargetSpec,
     kernel::{
+        outputs::Layout,
         render::{compile, Options, Render},
         T,
     },
@@ -22,26 +23,30 @@ struct History {
     current: V,
     previous: V,
 }
-fn target(w: u32, h: u32) -> V {
+fn target(w: u32, h: u32, layout: Option<&Layout>) -> V {
     V::native(TargetSpec {
         id: fresh_id(),
         w,
         h,
-        formats: vec![wgpu::TextureFormat::Rgba16Float],
+        layout: layout.map(|l| l.ty.clone()),
+        formats: layout.map_or_else(|| vec![wgpu::TextureFormat::Rgba16Float], |l| l.formats.clone()),
         depth: false,
         nearest: false,
         clear: [0.; 4],
         made: Default::default(),
     })
 }
-fn fits(image: &V, w: u32, h: u32) -> bool {
-    image.downcast::<TargetSpec>().is_some_and(|t| (t.w, t.h) == (w, h))
+fn fits(image: &V, w: u32, h: u32, layout: Option<&Layout>) -> bool {
+    image.downcast::<TargetSpec>().is_some_and(|t| (t.w, t.h) == (w, h) && t.layout.as_ref() == layout.map(|l| &l.ty))
 }
 
 #[derive(Default)]
 struct Graph {
     size: (u32, u32),
     active: HashSet<usize>,
+    // History edges read immediately and schedule their producers after the current DAG.
+    pending: Vec<V>,
+    queued: HashSet<usize>,
     done: HashMap<usize, (V, V)>,
 }
 
@@ -60,7 +65,23 @@ impl Vm {
     ) -> R<()> {
         let size = to.and_then(|v| v.downcast::<TargetSpec>()).map_or(self.host.size, |t| (t.w, t.h));
         let mut graph = Graph { size, ..Default::default() };
-        self.render_stage(what, with, named, to, fp, &mut graph).map(|_| ())
+        self.render_stage(what, with, named, to, fp, &mut graph, false)?;
+        while let Some(v) = graph.pending.pop() {
+            let V::Fn(c) = &v else { unreachable!() };
+            if !graph.done.contains_key(&(Rc::as_ptr(c) as usize)) {
+                self.render_stage(&V::str("screen"), std::slice::from_ref(&v), &[], None, fp, &mut graph, true)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn history_pair(&mut self, id: usize, w: u32, h: u32, layout: Option<&Layout>) -> &mut History {
+        let create = || History { frame: None, current: target(w, h, layout), previous: target(w, h, layout) };
+        let pair = self.shaders.history.entry(id).or_insert_with(create);
+        if !fits(&pair.current, w, h, layout) {
+            *pair = create()
+        }
+        pair
     }
 
     fn render_stage(
@@ -71,6 +92,7 @@ impl Vm {
         to: Option<&V>,
         fp: usize,
         graph: &mut Graph,
+        nested: bool,
     ) -> R<V> {
         let defs = with
             .iter()
@@ -193,6 +215,12 @@ impl Vm {
                 };
                 captures.push(v)
             }
+            for read in &r.textures {
+                if !read.depth() && read.place != crate::kernel::Place::Previous {
+                    let v = self.stage_capture(&read.place, fp, with)?;
+                    fits &= Layout::sampled(&v)? == read.layout;
+                }
+            }
             if !fits {
                 cached = None
             }
@@ -213,30 +241,44 @@ impl Vm {
                 s
             }
         };
-        let nested = graph.active.len() > 1;
         let (w, h) = graph.size;
-        let history = shader.textures.iter().any(|(p, _)| matches!(p, crate::kernel::Place::Previous));
+        let layout = shader.output.as_ref();
+        let spec = to.and_then(|v| v.downcast::<TargetSpec>());
+        if !nested && layout.map(|l| &l.ty) != spec.and_then(|t| t.layout.as_ref()) {
+            return self.err(
+                "record and array passes need a matching target(layout: pass) or a consumer using sample(pass, uv)",
+            );
+        }
+        if let Some(l) = layout {
+            if named.iter().any(|(name, v)| &**name == "blend" && v.truthy()) {
+                return self.err("packed pass outputs do not support blending");
+            }
+            if let Some(gpu) = &self.gpu {
+                let limits = gpu.device.limits();
+                let count = l.formats.len() as u32;
+                if count > limits.max_color_attachments || count * 16 > limits.max_color_attachment_bytes_per_sample {
+                    return self.err(format!("pass needs {count} attachments ({} bytes per sample), device allows {} attachments and {} bytes",count*16,limits.max_color_attachments,limits.max_color_attachment_bytes_per_sample));
+                }
+            }
+        }
+        let global = self.prog.fns.iter().find(|(_, f)| Rc::ptr_eq(f, defs.last().unwrap())).map(|(k, _)| *k);
+        let history = shader.textures.iter().any(|r| r.place == crate::kernel::Place::Previous)
+            || global.is_some_and(|k| self.prog.history.contains(&k));
+        let frame = self.host.frame as u64;
         let (output, old) = if history {
-            if !nested || !self.prog.fns.iter().any(|(_, f)| Rc::ptr_eq(f, defs.last().unwrap())) {
-                return self.err("previous(uv) requires a named top-level pass sampled by another function");
+            if !nested || global.is_none() {
+                return self.err("history and previous(uv) require a named top-level pass sampled by another function");
             }
-            let pair = self.shaders.history.entry(id).or_insert_with(|| History {
-                frame: None,
-                current: target(w, h),
-                previous: target(w, h),
-            });
-            if !fits(&pair.current, w, h) {
-                *pair = History { frame: None, current: target(w, h), previous: target(w, h) };
-            }
-            if pair.frame == Some(self.host.frame as u64) {
+            let pair = self.history_pair(id, w, h, layout);
+            if pair.frame == Some(frame) {
                 graph.active.remove(&id);
                 return Ok(pair.current.clone());
             }
             (pair.previous.clone(), pair.current.clone())
         } else if nested {
             let slot = self.shaders.images.entry((id, graph.done.len())).or_default();
-            if !fits(slot, w, h) {
-                *slot = target(w, h);
+            if !fits(slot, w, h, layout) {
+                *slot = target(w, h, layout);
             }
             (slot.clone(), V::Nil)
         } else {
@@ -244,14 +286,31 @@ impl Vm {
         };
         let to = if nested { Some(&output) } else { to };
         let mut textures = vec![];
-        for (p, compare) in &shader.textures {
+        for read in &shader.textures {
+            let p = &read.place;
+            let compare = read.depth();
             if matches!(p, crate::kernel::Place::Previous) {
                 textures.push(old.clone());
                 continue;
             }
             let v = self.stage_capture(p, fp, with)?;
+            if read.history() {
+                let (V::Fn(c), crate::kernel::Place::Global(g)) = (&v, p) else {
+                    return self.err("history needs a named top-level pass");
+                };
+                if !self.prog.fns.iter().any(|(k, f)| k == g && Rc::ptr_eq(f, &c.def)) {
+                    return self.err("history needs a named top-level pass");
+                }
+                let producer = Rc::as_ptr(&c.def) as usize;
+                let pair = self.history_pair(producer, w, h, read.layout.as_ref());
+                textures.push(if pair.frame == Some(frame) { pair.previous.clone() } else { pair.current.clone() });
+                if graph.queued.insert(producer) {
+                    graph.pending.push(v)
+                }
+                continue;
+            }
             let target = v.downcast::<TargetSpec>();
-            if *compare && !target.is_some_and(|t| t.depth) {
+            if compare && !target.is_some_and(|t| t.depth) {
                 return self.err("sample(image, uv, z) needs a target with depth");
             }
             if !compare && target.is_some_and(|t| t.formats.is_empty()) {
@@ -263,7 +322,8 @@ impl Vm {
                     textures.push(image.clone());
                     continue;
                 }
-                let image = self.render_stage(&V::str("screen"), std::slice::from_ref(&v), &[], None, fp, graph)?;
+                let image =
+                    self.render_stage(&V::str("screen"), std::slice::from_ref(&v), &[], None, fp, graph, true)?;
                 // Keep the closure alive while its address identifies a node.
                 graph.done.insert(child, (v, image.clone()));
                 textures.push(image);
@@ -284,7 +344,14 @@ impl Vm {
                     named.iter().find(|(n, _)| canonical(n) == canonical(&s.name)).map_or(V::Nil, |(_, v)| v.clone())
                 }
                 Place::Sampler { .. } => V::Nil,
-                Place::Texture { .. } => textures[s.name[3..].parse::<usize>().unwrap()].clone(),
+                Place::Texture { .. } => {
+                    let mut parts = s.name[3..].split('_');
+                    let v = textures[parts.next().unwrap().parse::<usize>().unwrap()].clone();
+                    match parts.next() {
+                        None => v,
+                        Some(index) => V::native(crate::gpu::Attachment(v, index.parse().unwrap())),
+                    }
+                }
                 _ if s.name == "viewProj" => V::Nil,
                 _ => captures[s.name[1..].parse::<usize>().unwrap()].clone(),
             })

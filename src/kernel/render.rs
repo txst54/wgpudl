@@ -4,7 +4,8 @@ use super::*;
 pub struct Render {
     pub wgsl: String,
     pub inputs: Vec<Input>,
-    pub textures: Vec<(Place, bool)>,
+    pub textures: Vec<outputs::Read>,
+    pub output: Option<outputs::Layout>,
 }
 
 #[derive(Debug)]
@@ -31,6 +32,7 @@ pub fn compile(
         [v, f] => (Some(v), Some(f)),
         _ => return err("draw with one color function or a vertex function and a color function"),
     };
+    g.output = outputs::Layout::from_return(fragment.and_then(|f| f.return_type.as_ref()))?;
     let attr = |name: &str| {
         attrs
             .iter()
@@ -106,13 +108,18 @@ pub fn compile(
                 })
                 .collect::<R<Vec<_>>>()?;
             let color = g.invoke(fragment, args, Some(stages.len() - 1))?;
-            let rgba = match color.t {
-                T::V(4) => color.s,
-                T::V(3) => format!("vec4f({},1.0)", color.s),
-                T::F | T::I => format!("vec4f(vec3f({}),1.0)", color.to(T::F)?),
-                _ => return err("color functions return a number, RGB or RGBA"),
-            };
-            format!("@fragment fn fs(v:Raster)->@location(0) vec4f {{return {rgba};}}\n")
+            if let Some(layout) = &g.output {
+                layout.fragment(&color.s)
+            } else {
+                let rgba = match color.t {
+                    T::Record(_) | T::Array(_) => return err("declare a return type for a record or array pass"),
+                    T::V(4) => color.s,
+                    T::V(3) => format!("vec4f({},1.0)", color.s),
+                    T::F | T::I => format!("vec4f(vec3f({}),1.0)", color.to(T::F)?),
+                    _ => return err("color functions return a number, RGB or RGBA"),
+                };
+                format!("@fragment fn fs(v:Raster)->@location(0) vec4f {{return {rgba};}}\n")
+            }
         } else {
             String::new()
         };
@@ -147,14 +154,8 @@ pub fn compile(
             binding += 1;
         }
         let textures = g.textures.take().unwrap();
-        for (i, (_, compare)) in textures.iter().enumerate() {
-            let (tex, sampler) =
-                if *compare { ("texture_depth_2d", "sampler_comparison") } else { ("texture_2d<f32>", "sampler") };
-            src += &format!(
-                "@group(0) @binding({binding}) var img{i}:{tex};\n@group(0) @binding({}) var img{i}_smp:{sampler};\n",
-                binding + 1
-            );
-            binding += 2;
+        for (i, read) in textures.iter().enumerate() {
+            src += &read.declare(&mut g, i, &mut binding)?;
         }
         src += &g.record_types();
         for f in g.fns.iter().flatten() {
@@ -190,7 +191,7 @@ pub fn compile(
             assignments += "out.clip.y = -out.clip.y;\n";
         }
         src+=&format!("}}\n@vertex fn vs({params})->Raster {{ var out:Raster; let point={}; out.clip={clip}; {assignments}return out; }}\n{fs}",point.s);
-        return Ok(Render { wgsl: src, inputs: g.inputs, textures });
+        return Ok(Render { wgsl: src, inputs: g.inputs, output: g.output, textures });
     }
     err("could not infer render function types")
 }

@@ -179,6 +179,8 @@ pub struct Param {
 pub struct Program {
     pub types: std::collections::HashMap<String, Type>,
     pub global_types: std::collections::HashMap<usize, Type>,
+    /// Named passes whose previous frame is requested anywhere in this program.
+    pub history: std::collections::HashSet<usize>,
     pub globals: Vec<Name>,
     pub main: Option<Rc<FnDef>>,
     pub fns: Vec<(usize, Rc<FnDef>)>,

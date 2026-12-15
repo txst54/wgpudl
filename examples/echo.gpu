@@ -1,0 +1,23 @@
+// Each pixel keeps its brightest recent spark and the direction it travelled.
+canvas(640, 360)
+struct Glow
+  tint: vec3
+  drift: vec2
+  energy: float
+
+fn sparks(uv: vec2) -> Glow
+  let angle = time * 2, center = .5 + .28 * (cos(angle), sin(angle * 1.5))
+  let d = (uv - center) * (width / height, 1)
+  let spark = exp(-650 * dot(d, d))
+  let drift = .002 * (-sin(angle), cos(angle * 1.5))
+  let old = previous(uv - previous(uv).drift)
+  if spark > old.energy * .96
+    return Glow(.55 + .45 * cos(angle + (0, 2, 4)), drift, spark)
+  return Glow(old.tint, old.drift, old.energy * .96)
+
+fn paint(uv: vec2) -> vec3
+  let glow = sample(sparks, uv)
+  let edge = max(0, glow.energy - history(sparks, uv).energy)
+  return (.01, .025, .06) + glow.tint * glow.energy + .5 * edge
+
+draw screen with paint

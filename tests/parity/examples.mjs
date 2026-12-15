@@ -10,7 +10,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wgpudl-'))
 const browser = await launch({})
 try {
   fs.symlinkSync(path.join(root, 'dist'), path.join(dir, 'dist'), 'dir')
-  for (const name of ['rings', 'waves', 'layers', 'trails', 'inline']) {
+  for (const name of ['rings', 'waves', 'layers', 'trails', 'echo', 'inline']) {
     if (name === 'inline') {
       const html = fs.readFileSync(path.join(root, 'examples/inline.html'), 'utf8')
       fs.writeFileSync(path.join(dir, 'index.html'), html.replace('../dist/', 'dist/'))
@@ -104,6 +104,50 @@ draw screen with result
     assert.ok(Math.abs(first - value) <= 1, `${shot} expected ${value}, got ${first}`)
   }
   console.log('once-per-frame feedback ok')
+  // Float data spans two planes. A third carries booleans and exact integers.
+  const multi = `canvas(32, 32)
+struct Material
+  color: vec3
+  valid: bool
+struct Pixel
+  material: Material
+  uv: vec2
+  age: int
+  weight: float
+fn accumulate(uv: vec2) -> Pixel
+  let last = previous(uv)
+  return Pixel(Material((uv, .25), true), uv, last.age + 1, last.weight + .125)
+fn show(uv: vec2) -> vec3
+  let old = history(accumulate, uv)
+  let now = sample(accumulate, uv)
+  return (now.weight, old.weight, now.material.color.z if now.material.valid and now.age == old.age + 1 else 0)
+draw screen with show
+draw screen with show
+`
+  fs.writeFileSync(entry, multi)
+  const records = await runScenario(browser, dir, [['step', 1], ['shot', 'first'], ['step', 3], ['shot', 'fourth']])
+  for (const [msg] of records.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
+  for (const [name, expected] of [['first', [32, 0, 64]], ['fourth', [128, 96, 64]]]) {
+    const rgb = PNG.sync.read(records.shots[name].png).data.slice(0, 3)
+    assert.ok(rgb.every((x, i) => Math.abs(x - expected[i]) <= 1), name + ' got ' + rgb.join(','))
+  }
+  console.log('multi-attachment history before and after a shared draw ok')
+  fs.writeFileSync(entry, `canvas(32, 32)
+struct Sample
+  tint: vec3
+  keys: int[2]
+fn store(uv: vec2) -> Sample = Sample((uv,.25), [16777217, -2])
+let g = target(16, 16, layout: store)
+draw screen with store to g
+fn inspect(uv: vec2) -> vec3
+  let s = sample(g, uv)
+  return (s.tint.z, 1 if s.keys[0] == 16777217 else 0, 1 if s.keys[1] == -2 else 0)
+draw screen with inspect
+`)
+  const explicit = await runScenario(browser, dir, [['step', 1], ['shot', 'check']])
+  for (const [msg] of explicit.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
+  assert.deepEqual([...PNG.sync.read(explicit.shots.check.png).data.slice(0, 4)], [64, 255, 255, 255])
+  console.log('explicit typed target preserves signed integer fields ok')
   const mixed = await runScenario(browser, root, [['step', 1], ['shot', 'mixed']], {page: 'examples/modules/index.html'})
   for (const [msg] of mixed.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
   const scene = PNG.sync.read(mixed.shots.mixed.png)

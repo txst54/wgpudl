@@ -7,6 +7,7 @@
 //!   element are put in different groups, which run one after another;
 //! * it only adds to other elements (`+=`, `-=`): the sums are collected in fixed point and applied when the loop ends.
 use crate::builtins::TABLE;
+pub(crate) mod outputs;
 pub(crate) mod render;
 use crate::lang::{ast::*, Error, R};
 use crate::value::*;
@@ -176,7 +177,8 @@ type Get<'a> = &'a mut dyn FnMut(&Place) -> R<(V, T)>;
 
 struct Gen<'a> {
     get: Get<'a>,
-    textures: Option<Vec<(Place, bool)>>,
+    textures: Option<Vec<outputs::Read>>,
+    output: Option<outputs::Layout>,
     stage: Option<usize>,
     captures: HashMap<(usize, usize), usize>,
     inputs: Vec<Input>,
@@ -204,6 +206,7 @@ struct Gen<'a> {
 fn generator(get: Get, own: HashSet<usize>) -> Gen {
     Gen {
         textures: None,
+        output: None,
         stage: None,
         captures: HashMap::new(),
         get,
@@ -1408,38 +1411,8 @@ impl Gen<'_> {
     }
 
     fn builtin(&mut self, n: &str, a: &Args) -> R<X> {
-        if n == "previous" {
-            let [uv] = &a.pos[..] else { return err("previous takes a vec2 coordinate") };
-            let uv = self.expr(uv)?.to(T::V(2))?;
-            let Some(textures) = self.textures.as_mut() else { return err("previous requires a sampled pass") };
-            let i = textures.iter().position(|(p, _)| *p == Place::Previous).unwrap_or_else(|| {
-                textures.push((Place::Previous, false));
-                textures.len() - 1
-            });
-            return Ok(x(format!("textureSampleLevel(img{i}, img{i}_smp, {uv}, 0.0)"), T::V(4)));
-        }
-        if n == "sample" {
-            let (image, uv, reference) = match &a.pos[..] {
-                [image, uv] => (image, uv, None),
-                [image, uv, z] => (image, uv, Some(z)),
-                _ => return err("sample takes an image or pass function, a vec2 and optionally a depth reference"),
-            };
-            let Some(place) = self.place(image) else { return err("sample needs a named image or function") };
-            let Some(textures) = self.textures.as_mut() else { return err("sample is available in render functions") };
-            let texture = (place, reference.is_some());
-            let i = match textures.iter().position(|p| *p == texture) {
-                Some(i) => i,
-                None => {
-                    textures.push(texture);
-                    textures.len() - 1
-                }
-            };
-            let uv = self.expr(uv)?.to(T::V(2))?;
-            if let Some(z) = reference {
-                let z = self.expr(z)?.to(T::F)?;
-                return Ok(x(format!("textureSampleCompareLevel(img{i}, img{i}_smp, {uv}, {z})"), T::F));
-            }
-            return Ok(x(format!("textureSampleLevel(img{i}, img{i}_smp, {uv}, 0.0)"), T::V(4)));
+        if matches!(n, "previous" | "sample" | "history") {
+            return self.read_pass(n, a);
         }
         if n == "len" {
             if let Some((k, _)) = a.pos.first().map(|e| self.list(e)).transpose()?.flatten() {
