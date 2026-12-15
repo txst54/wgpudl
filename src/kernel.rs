@@ -19,6 +19,7 @@ const ONE: &str = "1048576.0";
 /// A value the body takes from the script around it.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Place {
+    Previous,
     Global(usize),
     Derived(usize),
     Local(usize),
@@ -46,6 +47,7 @@ pub enum T {
     V(u8),
     M(u8),
     L(El),
+    Record(usize),
     Other,
 }
 
@@ -181,6 +183,7 @@ struct Gen<'a> {
     nears: Vec<Near>,
     /// Types and origins of locals, by function instance and slot. These only ever widen, so passes converge.
     slots: HashMap<(usize, usize), Slot>,
+    records: Vec<Vec<(Name, T)>>,
     rets: HashMap<usize, T>,
     insts: Vec<String>,
     fns: Vec<Option<String>>,
@@ -203,6 +206,7 @@ fn generator(get: Get, own: HashSet<usize>) -> Gen {
         seen: vec![],
         nears: vec![],
         slots: HashMap::new(),
+        records: vec![],
         rets: HashMap::new(),
         insts: vec!["main".into()],
         fns: vec![None],
@@ -259,8 +263,9 @@ pub fn compile(l: &GpuLoop, over: Option<T>, get: Get) -> R<Kernel> {
     unreachable!()
 }
 
-fn wgsl(t: T) -> &'static str {
+fn wgsl(t: T) -> String {
     match t {
+        T::Record(i) => return format!("Record{i}"),
         T::I => "i32",
         T::F | T::Other => "f32",
         T::B => "bool",
@@ -271,10 +276,11 @@ fn wgsl(t: T) -> &'static str {
         T::M(_) => "mat4x4f",
         T::L(e) => match e {
             El::Num(_) | El::Lists(_) => "f32",
-            El::Vec(n, _) => wgsl(T::V(n)),
-            El::Mat(n) => wgsl(T::M(n)),
+            El::Vec(n, _) => return wgsl(T::V(n)),
+            El::Mat(n) => return wgsl(T::M(n)),
         },
     }
+    .into()
 }
 fn show(t: T) -> &'static str {
     match t {
@@ -285,6 +291,7 @@ fn show(t: T) -> &'static str {
         T::V(_) => "a vec4",
         T::M(_) => "a matrix",
         T::L(_) => "a list",
+        T::Record(_) => "a record",
         T::Other => "this",
     }
 }
@@ -335,6 +342,18 @@ impl X {
 }
 
 impl Gen<'_> {
+    fn record_types(&self) -> String {
+        let mut result = String::new();
+        for (id, fields) in self.records.iter().enumerate() {
+            result += &format!("struct Record{id} {{");
+            for (i, (_, ty)) in fields.iter().enumerate() {
+                result += &format!("field{i}: {},", wgsl(*ty));
+            }
+            result += "}\n";
+        }
+        result
+    }
+
     fn place(&self, e: &E) -> Option<Place> {
         Some(match e {
             E::Global(g) => Place::Global(*g),
@@ -858,8 +877,36 @@ impl Gen<'_> {
                 let v = v.iter().map(|e| self.expr(e)).collect::<R<Vec<_>>>()?;
                 self.vector(&v)?
             }
+            E::Map(items) => {
+                if items.is_empty() {
+                    return err("a GPU record needs at least one field");
+                }
+                let mut shape = vec![];
+                let mut args = vec![];
+                for (key, val) in items {
+                    let E::Lit(V::Str(name)) = key else { return err("GPU record keys must be constant names") };
+                    if shape.iter().any(|(k, _)| k == name) {
+                        return err(format!("duplicate record field `{name}`"));
+                    }
+                    let v = self.expr(val)?;
+                    let ty = if v.t == T::I { T::F } else { v.t };
+                    shape.push((name.clone(), ty));
+                    args.push(v.to(ty)?);
+                }
+                let id = self.records.iter().position(|s| s == &shape).unwrap_or_else(|| {
+                    self.records.push(shape);
+                    self.records.len() - 1
+                });
+                x(format!("Record{id}({})", args.join(",")), T::Record(id))
+            }
             E::Member(o, n, sw) => {
                 let o = self.expr(o)?;
+                if let T::Record(id) = o.t {
+                    let Some((i, (_, t))) = self.records[id].iter().enumerate().find(|(_, (k, _))| k == n) else {
+                        return err(format!("record has no field `{n}`"));
+                    };
+                    return Ok(x(format!("{}.field{i}", o.s), *t));
+                }
                 match (o.t, sw) {
                     (T::V(n), Some(s)) if s.ix[..s.n as usize].iter().all(|i| *i < n) => x(
                         format!(
@@ -1060,6 +1107,16 @@ impl Gen<'_> {
     }
 
     fn builtin(&mut self, n: &str, a: &Args) -> R<X> {
+        if n == "previous" {
+            let [uv] = &a.pos[..] else { return err("previous takes a vec2 coordinate") };
+            let uv = self.expr(uv)?.to(T::V(2))?;
+            let Some(textures) = self.textures.as_mut() else { return err("previous requires a sampled pass") };
+            let i = textures.iter().position(|(p, _)| *p == Place::Previous).unwrap_or_else(|| {
+                textures.push((Place::Previous, false));
+                textures.len() - 1
+            });
+            return Ok(x(format!("textureSampleLevel(img{i}, img{i}_smp, {uv}, 0.0)"), T::V(4)));
+        }
         if n == "sample" {
             let (image, uv, reference) = match &a.pos[..] {
                 [image, uv] => (image, uv, None),
@@ -1266,20 +1323,20 @@ impl Gen<'_> {
                 T::L(_) => {
                     let (a, t) = (&i.access, wgsl(i.ty));
                     if a.written() || !a.reads.is_empty() {
-                        bind(&mut s, &format!("L{k}"), t, a.written() && !a.summed())
+                        bind(&mut s, &format!("L{k}"), &t, a.written() && !a.summed())
                     }
                     if a.summed() {
                         bind(&mut s, &format!("sum{k}"), "atomic<i32>", true)
                     }
                     if i.snapshot() {
-                        bind(&mut s, &format!("old{k}"), t, false)
+                        bind(&mut s, &format!("old{k}"), &t, false)
                     }
                 }
                 t => fields += &format!(", u{k}: {}", wgsl(if t == T::B { T::F } else { t })),
             }
         }
         if let Some(t) = over {
-            bind(&mut s, "over", wgsl(t), false)
+            bind(&mut s, "over", &wgsl(t), false)
         }
         if !columns.is_empty() {
             bind(&mut s, "order", "f32", false)
@@ -1292,6 +1349,7 @@ impl Gen<'_> {
         for k in &self.ragged {
             s += &format!("fn has{k}(i: i32, v: f32) -> bool {{ for (var k = i32(L{k}[i]); k < i32(L{k}[i + 1]); k++) {{ if (L{k}[k] == v) {{ return true; }} }} return false; }}\n")
         }
+        s += &self.record_types();
         for f in self.fns.iter_mut().filter_map(Option::take) {
             s += &f
         }

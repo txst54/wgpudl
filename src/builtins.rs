@@ -261,6 +261,7 @@ pub static TABLE: &[Builtin] = &[
     }),
     // gpu resources
     f("buffer", |_, a| Ok(V::native(Buf { id: fresh_id(), count: a.num(0, "count")? as usize }))),
+    f("previous", |_, a| a.err("previous is available in sampled pass functions")),
     f("sample", |_, a| a.err("sample is available in render functions")),
     f("texture", texture),
     f("target", target),

@@ -10,7 +10,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wgpudl-'))
 const browser = await launch({})
 try {
   fs.symlinkSync(path.join(root, 'dist'), path.join(dir, 'dist'), 'dir')
-  for (const name of ['rings', 'waves', 'layers', 'inline']) {
+  for (const name of ['rings', 'waves', 'layers', 'trails', 'inline']) {
     if (name === 'inline') {
       const html = fs.readFileSync(path.join(root, 'examples/inline.html'), 'utf8')
       fs.writeFileSync(path.join(dir, 'index.html'), html.replace('../dist/', 'dist/'))
@@ -43,10 +43,12 @@ draw screen with right.paint, viewport: (16, 0, 16, 32)
 `)
   for (const side of ['left', 'right']) {
     fs.writeFileSync(path.join(dir, side + '.gpu'), `let tint = ${side === 'left' ? '(1,0,0)' : '(0,1,0)'}
+shader helpers = """vec3 color() { return tint; }"""
 shader paint = """
 #fragment
 uniform vec3 tint;
-void main() { gl_FragColor = vec4(tint, 1.); }
+#include "helpers.glsl"
+void main() { gl_FragColor = vec4(color(), 1.); }
 """
 `)
   }
@@ -56,6 +58,19 @@ void main() { gl_FragColor = vec4(tint, 1.); }
   assert.deepEqual([...pixels.slice(0, 4)], [255, 0, 0, 255])
   assert.deepEqual([...pixels.slice(-4)], [0, 255, 0, 255])
   console.log('module-local shader names and uniforms ok')
+  fs.writeFileSync(path.join(dir, 'app.gpu'), `canvas(32, 32)
+fn accumulate(uv) = previous(uv).r + .125
+fn result(uv) = sample(accumulate, uv).r
+draw screen with result
+draw screen with result
+`)
+  const history = await runScenario(browser, dir, [['step', 1], ['shot', 'start'], ['step', 3], ['shot', 'end']])
+  for (const [msg] of history.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
+  for (const [shot, value] of [['start', 32], ['end', 128]]) {
+    const first = PNG.sync.read(history.shots[shot].png).data[0]
+    assert.ok(Math.abs(first - value) <= 1, `${shot} expected ${value}, got ${first}`)
+  }
+  console.log('once-per-frame feedback ok')
   const server = await serve(root)
   const page = await browser.newPage()
   const errors = []

@@ -115,6 +115,7 @@ impl Vm {
             Place::Derived(k) => self.derive(*k),
             Place::Local(k) => self.eval(&E::Local(*k), fp),
             Place::Field(k) => self.eval(&E::Field(*k), fp),
+            Place::Previous => self.err("previous requires a sampled pass"),
             Place::Var(n) => Ok(self.var(n)),
             Place::Member(p, n) => {
                 let o = self.stage_capture(p, fp, stages)?;

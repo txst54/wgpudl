@@ -50,7 +50,7 @@ fn relative(parent: &str, path: &str) -> Result<String, String> {
 
 enum Directive {
     Import(String, Option<String>),
-    Shader(String, String),
+    Shader(String, String, bool),
 }
 type Token = (T, usize);
 fn directive(t: &[Token]) -> R<Option<(Directive, usize)>> {
@@ -64,8 +64,8 @@ fn directive(t: &[Token]) -> R<Option<(Directive, usize)>> {
         ("import", [(T::Id(alias), _), (T::Id(from), _), (T::Str(path, true), _)]) if from == "from" => {
             Directive::Import(path.clone(), Some(alias.clone()))
         }
-        ("shader", [(T::Id(name), _), (T::Op("="), _), (T::Str(body, _), _)]) => {
-            Directive::Shader(name.clone(), body.clone())
+        ("shader", [(T::Id(name), _), (T::Op("="), _), (T::Str(body, quoted), _)]) => {
+            Directive::Shader(name.clone(), body.clone(), !quoted)
         }
         ("import", _) => {
             return Err(Error::new(*line, "expected import \"file.gpu\" or import name from \"file.gpu\""))
@@ -151,9 +151,9 @@ impl Linker {
                     let source = load(&file).ok_or_else(|| fail(format!("cannot load module `{file}`")))?;
                     self.visit(&file, &source, &scope, load).map_err(fail)?;
                 }
-                Some(Directive::Shader(name, body)) => {
+                Some(Directive::Shader(name, body, inline)) => {
                     let key = format!("{ns}{name}");
-                    let value = if body.contains('\n') {
+                    let value = if inline {
                         let ext = if body.contains("@vertex") || body.contains("@compute") || body.contains("@fragment")
                         {
                             "wgsl"
@@ -191,6 +191,26 @@ pub fn link(name: &str, src: &str, load: &dyn Fn(&str) -> Option<String>) -> Res
     for (key, path) in &l.sources.shaders {
         if let Some((scope, _)) = key.rsplit_once('.') {
             prog.shader_scopes.insert(path.clone(), format!("{scope}."));
+        }
+    }
+    // An embedded helper can have the same name as another module's helper.
+    // Keep nonlocal includes unchanged so existing shader libraries still work.
+    let paths = l.sources.embedded.keys().cloned().collect::<HashSet<_>>();
+    for (path, body) in &mut l.sources.embedded {
+        if let Some(scope) = prog.shader_scopes.get(path) {
+            let mut resolved = String::new();
+            for line in body.lines() {
+                if let Some(arg) = line.trim().strip_prefix("#include") {
+                    let include = arg.trim().trim_matches(['"', '<', '>']);
+                    if paths.contains(&format!("shaders/{scope}{include}")) {
+                        resolved += &format!("#include \"{scope}{include}\"\n");
+                        continue;
+                    }
+                }
+                resolved += line;
+                resolved.push('\n');
+            }
+            *body = resolved;
         }
     }
     prog.embedded = std::mem::take(&mut l.sources.embedded);

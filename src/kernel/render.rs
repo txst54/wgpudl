@@ -156,6 +156,7 @@ pub fn compile(
             );
             binding += 2;
         }
+        src += &g.record_types();
         for f in g.fns.iter().flatten() {
             src += f
         }

@@ -14,10 +14,33 @@ use std::collections::HashSet;
 pub(super) struct Cache {
     shaders: HashMap<String, Rc<Render>>,
     images: HashMap<(usize, usize), V>,
+    history: HashMap<usize, History>,
+}
+
+struct History {
+    frame: Option<u64>,
+    current: V,
+    previous: V,
+}
+fn target(w: u32, h: u32) -> V {
+    V::native(TargetSpec {
+        id: fresh_id(),
+        w,
+        h,
+        formats: vec![wgpu::TextureFormat::Rgba16Float],
+        depth: false,
+        nearest: false,
+        clear: [0.; 4],
+        made: Default::default(),
+    })
+}
+fn fits(image: &V, w: u32, h: u32) -> bool {
+    image.downcast::<TargetSpec>().is_some_and(|t| (t.w, t.h) == (w, h))
 }
 
 #[derive(Default)]
 struct Graph {
+    size: (u32, u32),
     active: HashSet<usize>,
     done: HashMap<usize, (V, V)>,
 }
@@ -35,8 +58,9 @@ impl Vm {
         to: Option<&V>,
         fp: usize,
     ) -> R<()> {
-        let mut graph = Graph::default();
-        self.render_stage(what, with, named, to, fp, &mut graph)
+        let size = to.and_then(|v| v.downcast::<TargetSpec>()).map_or(self.host.size, |t| (t.w, t.h));
+        let mut graph = Graph { size, ..Default::default() };
+        self.render_stage(what, with, named, to, fp, &mut graph).map(|_| ())
     }
 
     fn render_stage(
@@ -47,7 +71,7 @@ impl Vm {
         to: Option<&V>,
         fp: usize,
         graph: &mut Graph,
-    ) -> R<()> {
+    ) -> R<V> {
         let defs = with
             .iter()
             .map(|v| match v {
@@ -65,7 +89,7 @@ impl Vm {
                 let V::List(l) = data else { continue };
                 let items = l.data.borrow();
                 if items.len() == 0 {
-                    return Ok(());
+                    return Ok(V::Nil);
                 }
                 let name = canonical(name);
                 if !name.bytes().all(|c| c.is_ascii_alphanumeric()) {
@@ -127,7 +151,7 @@ impl Vm {
                 V::List(l) => {
                     let a = l.data.borrow();
                     if a.len() == 0 {
-                        return Ok(());
+                        return Ok(V::Nil);
                     }
                     loops::ty(&a.get(0))
                 }
@@ -189,8 +213,42 @@ impl Vm {
                 s
             }
         };
+        let nested = graph.active.len() > 1;
+        let (w, h) = graph.size;
+        let history = shader.textures.iter().any(|(p, _)| matches!(p, crate::kernel::Place::Previous));
+        let (output, old) = if history {
+            if !nested || !self.prog.fns.iter().any(|(_, f)| Rc::ptr_eq(f, defs.last().unwrap())) {
+                return self.err("previous(uv) requires a named top-level pass sampled by another function");
+            }
+            let pair = self.shaders.history.entry(id).or_insert_with(|| History {
+                frame: None,
+                current: target(w, h),
+                previous: target(w, h),
+            });
+            if !fits(&pair.current, w, h) {
+                *pair = History { frame: None, current: target(w, h), previous: target(w, h) };
+            }
+            if pair.frame == Some(self.host.frame as u64) {
+                graph.active.remove(&id);
+                return Ok(pair.current.clone());
+            }
+            (pair.previous.clone(), pair.current.clone())
+        } else if nested {
+            let slot = self.shaders.images.entry((id, graph.done.len())).or_default();
+            if !fits(slot, w, h) {
+                *slot = target(w, h);
+            }
+            (slot.clone(), V::Nil)
+        } else {
+            (V::Nil, V::Nil)
+        };
+        let to = if nested { Some(&output) } else { to };
         let mut textures = vec![];
         for (p, compare) in &shader.textures {
+            if matches!(p, crate::kernel::Place::Previous) {
+                textures.push(old.clone());
+                continue;
+            }
             let v = self.stage_capture(p, fp, with)?;
             let target = v.downcast::<TargetSpec>();
             if *compare && !target.is_some_and(|t| t.depth) {
@@ -205,22 +263,7 @@ impl Vm {
                     textures.push(image.clone());
                     continue;
                 }
-                let (w, h) = to.and_then(|v| v.downcast::<TargetSpec>()).map_or(self.host.size, |t| (t.w, t.h));
-                let image = self.shaders.images.entry((Rc::as_ptr(&c.def) as usize, graph.done.len())).or_default();
-                if !image.downcast::<TargetSpec>().is_some_and(|t| (t.w, t.h) == (w, h)) {
-                    *image = V::native(TargetSpec {
-                        id: fresh_id(),
-                        w,
-                        h,
-                        formats: vec![wgpu::TextureFormat::Rgba16Float],
-                        depth: false,
-                        nearest: false,
-                        clear: [0.; 4],
-                        made: Default::default(),
-                    });
-                }
-                let image = image.clone();
-                self.render_stage(&V::str("screen"), std::slice::from_ref(&v), &[], Some(&image), fp, graph)?;
+                let image = self.render_stage(&V::str("screen"), std::slice::from_ref(&v), &[], None, fp, graph)?;
                 // Keep the closure alive while its address identifies a node.
                 graph.done.insert(child, (v, image.clone()));
                 textures.push(image);
@@ -231,7 +274,7 @@ impl Vm {
             }
         }
         graph.active.remove(&id);
-        let Some(gpu) = &mut self.gpu else { return Ok(()) };
+        let Some(gpu) = &mut self.gpu else { return Ok(output) };
         let program = gpu.program(&[&shader.wgsl], false, &|_| None, &[]).map_err(error)?;
         let slots = gpu.programs[program]
             .slots
@@ -246,6 +289,12 @@ impl Vm {
                 _ => captures[s.name[1..].parse::<usize>().unwrap()].clone(),
             })
             .collect();
-        gpu.draw(Draw { program, what, slots, opts: named, to }, &self.host).map_err(error)
+        gpu.draw(Draw { program, what, slots, opts: named, to }, &self.host).map_err(error)?;
+        if history {
+            let pair = self.shaders.history.get_mut(&id).unwrap();
+            std::mem::swap(&mut pair.current, &mut pair.previous);
+            pair.frame = Some(self.host.frame as u64);
+        }
+        Ok(output)
     }
 }

@@ -96,3 +96,13 @@ fn computed_varyings_are_scoped_to_the_color_module() {
     vm.main().unwrap();
     vm.run(&vm.prog.frame.clone().unwrap()).unwrap();
 }
+
+#[test]
+fn records_and_pass_history() {
+    check(include_str!("../examples/trails.gpu")).unwrap();
+    check("fn unpack(r) = r.surface.color * r.energy\nfn shade(uv) = unpack({surface: {color: (uv, 1)}, energy: .5})\ndraw screen with shade\n").unwrap();
+    let e = check("fn shade(uv) = previous(uv)\ndraw screen with shade\n").unwrap_err();
+    assert!(e.msg.contains("sampled"), "{e:?}");
+    let e = check("fn shade(uv) = {color: uv}.unknown\ndraw screen with shade\n").unwrap_err();
+    assert!(e.msg.contains("unknown"), "{e:?}");
+}

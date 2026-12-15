@@ -1,0 +1,8 @@
+canvas(480, 320)
+fn spark(uv)
+  let pos = .5 + .28 * (cos(time * 2), sin(time * 3))
+  return { energy: exp(-800 * dot(uv - pos, uv - pos)), tint: (.2, .8, 1) }
+fn trails(uv)
+  let s = spark(uv)
+  return .93 * previous(uv).rgb + s.energy * s.tint
+draw screen with uv -> sample(trails, uv).rgb
