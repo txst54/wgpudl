@@ -202,6 +202,7 @@ impl Vm {
         let key = format!("{ids:?}:{attrs:?}:{options:?}");
         let mut cached = self.shaders.shaders.get(&key).cloned();
         let mut captures = vec![];
+        let mut sources = vec![];
         if let Some(r) = &cached {
             let mut fits = true;
             for i in &r.inputs {
@@ -216,9 +217,10 @@ impl Vm {
                 captures.push(v)
             }
             for read in &r.textures {
-                if !read.depth() && read.place != crate::kernel::Place::Previous {
+                if read.place != crate::kernel::Place::Previous {
                     let v = self.stage_capture(&read.place, fp, with)?;
-                    fits &= Layout::sampled(&v)? == read.layout;
+                    fits &= read.depth() || Layout::sampled_type(&v) == read.layout.as_ref().map(|l| &l.ty);
+                    sources.push(v);
                 }
             }
             if !fits {
@@ -228,12 +230,15 @@ impl Vm {
         let shader = match cached {
             Some(s) => s,
             None => {
+                sources.clear();
                 let s = Rc::new(compile(&defs, &attrs, &computed, &options, &mut |p| {
                     let v = self.stage_capture(p, fp, with)?;
                     let t = loops::ty(&v);
                     Ok((v, t))
                 })?);
-                if self.gpu.is_none() {
+                if let Some(gpu) = &self.gpu {
+                    s.validate_limits(&gpu.device.limits())?;
+                } else {
                     crate::shader::compile_wgsl(&s.wgsl).map_err(error)?;
                 }
                 captures = s.inputs.iter().map(|i| self.stage_capture(&i.place, fp, with)).collect::<R<_>>()?;
@@ -249,17 +254,8 @@ impl Vm {
                 "record and array passes need a matching target(layout: pass) or a consumer using sample(pass, uv)",
             );
         }
-        if let Some(l) = layout {
-            if named.iter().any(|(name, v)| &**name == "blend" && v.truthy()) {
-                return self.err("packed pass outputs do not support blending");
-            }
-            if let Some(gpu) = &self.gpu {
-                let limits = gpu.device.limits();
-                let count = l.formats.len() as u32;
-                if count > limits.max_color_attachments || count * 16 > limits.max_color_attachment_bytes_per_sample {
-                    return self.err(format!("pass needs {count} attachments ({} bytes per sample), device allows {} attachments and {} bytes",count*16,limits.max_color_attachments,limits.max_color_attachment_bytes_per_sample));
-                }
-            }
+        if layout.is_some() && named.iter().any(|(n, v)| &**n == "blend" && !matches!(v,V::Str(s) if &**s=="none")) {
+            return self.err("packed pass outputs do not support blending");
         }
         let global = self.prog.fns.iter().find(|(_, f)| Rc::ptr_eq(f, defs.last().unwrap())).map(|(k, _)| *k);
         let history = shader.textures.iter().any(|r| r.place == crate::kernel::Place::Previous)
@@ -286,6 +282,7 @@ impl Vm {
         };
         let to = if nested { Some(&output) } else { to };
         let mut textures = vec![];
+        let mut sources = sources.into_iter();
         for read in &shader.textures {
             let p = &read.place;
             let compare = read.depth();
@@ -293,7 +290,10 @@ impl Vm {
                 textures.push(old.clone());
                 continue;
             }
-            let v = self.stage_capture(p, fp, with)?;
+            let v = match sources.next() {
+                Some(v) => v,
+                None => self.stage_capture(p, fp, with)?,
+            };
             if read.history() {
                 let (V::Fn(c), crate::kernel::Place::Global(g)) = (&v, p) else {
                     return self.err("history needs a named top-level pass");

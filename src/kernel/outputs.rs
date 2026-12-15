@@ -126,10 +126,11 @@ impl Layout {
         Ok(Some(Self { ty: ty.clone(), formats: p.formats, lanes: p.lanes, decode }))
     }
 
-    pub(crate) fn sampled(v: &V) -> R<Option<Self>> {
+    // Shader cache checks only need the declared shape, not a newly generated codec.
+    pub(crate) fn sampled_type(v: &V) -> Option<&Type> {
         match v {
-            V::Fn(c) => Self::from_return(c.def.return_type.as_ref()),
-            _ => Self::from_return(v.downcast::<crate::gpu::TargetSpec>().and_then(|t| t.layout.as_ref())),
+            V::Fn(c) => c.def.return_type.as_ref().filter(|t| matches!(t, Type::Record(..) | Type::Array(..))),
+            _ => v.downcast::<crate::gpu::TargetSpec>().and_then(|t| t.layout.as_ref()),
         }
     }
 
@@ -143,7 +144,10 @@ impl Layout {
             values.resize(4, zero.into());
             args.push(format!("{ty}({})", values.join(",")));
         }
-        format!("struct PassOutput {{ {fields} }}\n@fragment fn fs(v:Raster)->PassOutput {{let result={value}; return PassOutput({});}}\n",args.join(","))
+        format!(
+            "struct PassOutput {{ {fields} }}\n@fragment fn fs(v:Raster)->PassOutput {{\nlet result={value};\nreturn PassOutput({});\n}}\n",
+            args.join(",")
+        )
     }
 }
 
@@ -174,7 +178,9 @@ impl Read {
             loads += &format!("let p{i}=textureLoad(img{id}_{i},xy,0);\n");
         }
         let decoded = layout.decode.expr(g)?;
-        src+=&format!("fn read{id}(uv:vec2f)->{} {{let size=textureDimensions(img{id}_0,0); let xy=clamp(vec2i(uv*vec2f(size)),vec2i(0),vec2i(size)-vec2i(1));\n{loads}return {};}}\n",wgsl(decoded.t),decoded.s);
+        src += &format!("fn read{id}(uv:vec2f)->{} {{\nlet size=textureDimensions(img{id}_0,0);\n", wgsl(decoded.t));
+        src += "let xy=clamp(vec2i(uv*vec2f(size)),vec2i(0),vec2i(size)-vec2i(1));\n";
+        src += &format!("{loads}return {};\n}}\n", decoded.s);
         Ok(src)
     }
 }
@@ -207,7 +213,7 @@ impl Gen<'_> {
         } else if place == Place::Previous {
             self.output.clone()
         } else {
-            Layout::sampled(&(self.get)(&place)?.0)?
+            Layout::from_return(Layout::sampled_type(&(self.get)(&place)?.0))?
         };
         let uv = self.expr(uv)?.to(T::V(2))?;
         let ty = layout.as_ref().map(|l| l.decode.expr(self).map(|x| x.t)).transpose()?;

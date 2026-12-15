@@ -59,6 +59,22 @@ fn paint(pos: vec3) -> vec3 = mix((.04,.15,.42), (.13,.92,.77), .5 + wave(pos))
 draw sheet with bend, paint, cull: false
 ```
 
+## Return several values from one pass
+
+```text
+struct Layer
+  tint: vec3
+  motion: vec2
+
+fn field(uv: vec2) -> Layer = Layer((uv, .5), .01 * (cos(time), sin(time)))
+fn paint(uv: vec2) -> vec3
+  let here = sample(field, uv)
+  return history(field, uv - here.motion).tint
+draw screen with paint
+```
+
+The compiler packs the five components into two textures and keeps the previous frame for `history`. [Echo](examples/echo.gpu) uses this for animated trails. [Typed pass outputs](LANGUAGE.md#typed-pass-outputs) also work with mesh draws, nested records, fixed arrays and integer IDs.
+
 ## Where the work happens
 
 - **Script** — The Rust interpreter runs setup once, handles events, and evaluates per-frame code. Lists, vector math, functions and classes share one environment. The browser downloads the runtime as Wasm. Editing a script requires no Rust rebuild.

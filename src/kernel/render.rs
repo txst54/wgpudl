@@ -8,6 +8,29 @@ pub struct Render {
     pub output: Option<outputs::Layout>,
 }
 
+impl Render {
+    pub(crate) fn validate_limits(&self, limits: &wgpu::Limits) -> R<()> {
+        if let Some(l) = &self.output {
+            let count = l.formats.len() as u32;
+            let bytes = count * 16;
+            if count > limits.max_color_attachments || bytes > limits.max_color_attachment_bytes_per_sample {
+                return err(format!(
+                    "pass needs {count} attachments ({bytes} bytes per sample), device allows {} attachments and {} bytes",
+                    limits.max_color_attachments, limits.max_color_attachment_bytes_per_sample
+                ));
+            }
+        }
+        let count = self.textures.iter().map(|r| r.layout.as_ref().map_or(1, |l| l.formats.len() as u32)).sum::<u32>();
+        if count > limits.max_sampled_textures_per_shader_stage {
+            return err(format!(
+                "pass reads {count} textures, device allows {}",
+                limits.max_sampled_textures_per_shader_stage
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug)]
 pub struct Options {
     pub camera: bool,
@@ -194,4 +217,41 @@ pub fn compile(
         return Ok(Render { wgsl: src, inputs: g.inputs, output: g.output, textures });
     }
     err("could not infer render function types")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn check_limits_for_a_six_attachment_pass() {
+        let (p, _) =
+            crate::lang::modules::link("reservoirs.gpu", include_str!("../../tests/fixtures/reservoirs.gpu"), &|_| {
+                None
+            })
+            .unwrap();
+        let f = p.fns.iter().find(|(_, f)| &*f.name == "temporal").unwrap().1.clone();
+        let stage = compile(
+            &[f],
+            &[("pos".into(), T::V(2)), ("uv".into(), T::V(2))],
+            &[],
+            &Options { camera: false, bottom_left: false, depth_only: false, flat: BTreeSet::new() },
+            &mut |place| match place {
+                Place::Global(i) => {
+                    let d = p.fns.iter().find(|(k, _)| k == i).unwrap().1.clone();
+                    Ok((V::Fn(Rc::new(Closure { def: d, caught: vec![], this: None })), T::Other))
+                }
+                _ => unreachable!(),
+            },
+        )
+        .unwrap();
+        assert_eq!(stage.output.as_ref().unwrap().formats.len(), 6);
+        let mut limits =
+            wgpu::Limits { max_color_attachments: 6, max_color_attachment_bytes_per_sample: 96, ..Default::default() };
+        stage.validate_limits(&limits).unwrap();
+        limits.max_color_attachment_bytes_per_sample = 32;
+        assert!(stage.validate_limits(&limits).unwrap_err().msg.contains("96 bytes"));
+        limits.max_color_attachment_bytes_per_sample = 96;
+        limits.max_sampled_textures_per_shader_stage = 4;
+        assert!(stage.validate_limits(&limits).unwrap_err().msg.contains("reads 6 textures"));
+    }
 }

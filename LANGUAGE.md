@@ -184,10 +184,10 @@ draw cube with wobble, paint
 Use `draw shape with paint` for the default transform. With two functions the first transforms positions and the second supplies color. Parameter names select mesh attributes. The compiler forwards only the attributes read by the color function and interpolates them across each triangle. The color function receives original mesh attributes, including the original `pos`. Call the transform from the color function if you need its result there.
 
 - A vertex function returns a 2D clip position, a 3D point projected by the active camera, or a 4D WebGPU clip position. Without a camera a 3D point is already in normalized device coordinates.
-- A color function returns grayscale, RGB, or RGBA. On `screen`, `uv` runs from (0,0) at the top left to (1,1) at the bottom right. `pos` is the 2D clip position.
+- A function that draws to the screen returns grayscale, RGB, or RGBA. Intermediate passes can also return [typed data](#typed-pass-outputs). On `screen`, `uv` runs from (0,0) at the top left to (1,1) at the bottom right. `pos` is the 2D clip position.
 - Read globals, derived values, clock values and object fields directly. They are captured when the draw runs. Shared helper functions specialize to their argument types. The same helper can also run on the CPU or in `gpu for`.
-- `sample(image, uv)` returns RGBA from a texture or color target at mip level zero. When `image` names a function, it runs as a fullscreen pass at the destination size. Its RGBA16F output is shared by all its consumers in that draw. Dependencies run before their consumers. Cycles are an error. Use `previous(uv)` in a sampled function for frame history.
-- Render functions use the GPU math subset. An inline shader such as `draw screen with uv -> tint * uv.x` can capture a local `tint`. A method used as a render stage can read its receiver’s fields. Use ordinary named functions for nested math calls. Render functions cannot write storage or launch draws. For multiple color attachments, use a WGSL or GLSL block.
+- `sample(image, uv)` returns RGBA from a texture or color target at mip level zero. When `image` names a function, it runs as a fullscreen pass at the destination size. Its output is shared by all its consumers in that draw. Dependencies run before their consumers. Cycles of current-frame dependencies are an error. Use `previous(uv)` in a sampled function for frame history.
+- Render functions use the GPU math subset. An inline shader such as `draw screen with uv -> tint * uv.x` can capture a local `tint`. A method used as a render stage can read its receiver’s fields. Use ordinary named functions for nested math calls. Render functions cannot write storage or launch draws. For multiple attachments, declare a struct or fixed-size array result.
 
 ### Vertex outputs, instances and shadows
 
@@ -205,7 +205,7 @@ Here the offset list supplies two instances and tint is constant. For a depth pa
 
 ### Records and frame history
 
-Use a struct constructor or a record literal to return several values from a helper. The compiler generates WGSL structs for GPU locals, parameters and function results. Field names must be constant and unique. A GPU record's field order and types determine its layout. Record fields can contain other records. A script color stage still returns a scalar, RGB or RGBA.
+Use a struct constructor or a record literal to return several values from a helper. The compiler generates WGSL structs for GPU locals, parameters and function results. Field names must be constant and unique. A GPU record's field order and types determine its layout. Record fields can contain other records. Ordinary color passes store their results in RGBA16F and sample them as RGBA.
 
 ```text
 struct Brush
@@ -218,7 +218,37 @@ fn accumulate(uv: vec2) -> vec3
 draw screen with uv -> sample(accumulate, uv).rgb
 ```
 
-`previous(uv)` gives a sampled, named top-level pass its last RGBA16F output. The first read is zero. The runtime exchanges two textures once per rendered frame, sharing the first evaluation of that function across consumers. Changing the output size clears its history. A pass that is skipped keeps its last result. Use separate functions for independent histories. See [trails.gpu](examples/trails.gpu) for an animated example.
+`previous(uv)` gives a sampled, named top-level pass its last output. The first read is zero. The runtime exchanges two sets of textures once per rendered frame, sharing the first evaluation of that function across consumers. Changing the output size clears its history. A pass that is skipped keeps its last result. Use separate functions for independent histories. See [trails.gpu](examples/trails.gpu) for an animated example.
+
+### Typed pass outputs
+
+A sampled function can return a struct or a fixed-size array. Declare the return type once. The compiler uses that declaration to generate the output attachments, bind them to consumers and reconstruct the value at each read.
+
+```text
+struct Surface
+  point: vec3
+  normal: vec3
+
+fn geometry(pos: vec3, normal: vec4) -> Surface = Surface(pos, normal.xyz)
+let g = target(512, 512, layout: geometry)
+draw box() with geometry to g
+draw screen with uv -> abs(sample(g, uv).normal)
+```
+
+Here `layout: geometry` takes the function's type without calling it. The mesh draw writes six floats per pixel, so the compiler allocates two RGBA32F textures. A fullscreen producer can omit the target and draw entirely. Use `sample(producer, uv)` to request its current result.
+
+| Expression | Value |
+| --- | --- |
+| `producer(uv)` | Evaluate the function directly in the caller. |
+| `sample(producer, uv)` | Read the current pass output. Consumers in the same draw share it. |
+| `previous(uv)` | Read the sampled pass's own previous output. |
+| `history(producer, uv)` | Read a named fullscreen pass's previous output, regardless of whether this frame's result has already been drawn. |
+
+Both history forms start at zero and use two sets of attachments. A history-only dependency schedules the producer to update after the current draw. Temporal feedback is legal even when two passes refer to each other across frames. A cycle of current-frame reads is an error. [Echo](examples/echo.gpu) tracks tint, drift and energy across frames. The [reservoir test](tests/fixtures/reservoirs.gpu) packs 22 components into six attachments.
+
+- Use nested records, fixed arrays, `float`, `vec2` through `vec4`, `mat3`, `mat4`, `int` and `bool`. Floats pack four per RGBA32F texture. Integers and flags pack separately into RGBA32Sint textures, preserving signed IDs. Reads use the nearest texel and clamp at the edges.
+- A packed output needs a consumer or a matching `target(layout: ...)`. Select a display color in the final screen pass. Packed outputs do not support blending.
+- The compiler supports up to eight attachments. Each uses 16 bytes per pixel per frame. The device may have lower limits for attachment count, bytes per sample or textures read by one stage. The compiler checks those limits before submitting a draw.
 
 ## External shaders and draws
 

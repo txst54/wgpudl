@@ -1,0 +1,20 @@
+canvas(16, 16)
+struct Direct
+  p: vec3, target: float, W: float
+  sum: float, depth: float, count: float
+struct Indirect
+  p: vec3, W: float, L: vec3, count: float
+struct Frame
+  direct: Direct
+  indirect: Indirect
+  surface: vec3
+  normal: vec3
+fn temporal(uv: vec2) -> Frame
+  let prev = previous(uv)
+  let direct = Direct((uv, 1), .5, .25, 1, .75, prev.direct.count + .125)
+  let indirect = Indirect((uv, 1), .5, (1, 0, .75), prev.indirect.count + .25)
+  return Frame(direct, indirect, (uv, .25), (0, 0, 1))
+fn spatial(uv: vec2) -> vec3
+  let state = sample(temporal, uv)
+  return (state.direct.count, state.indirect.count, state.normal.z - state.surface.z)
+draw screen with spatial
