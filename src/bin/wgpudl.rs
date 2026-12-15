@@ -41,9 +41,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if dir.join("shaders").is_dir() {
         load(dir, &dir.join("shaders"), &mut vm)?
     }
-    for s in &vm.prog.strings {
+    for raw in &vm.prog.strings {
+        let s = raw.split_once(':').filter(|(path, _)| path.ends_with(".wgsl")).map_or(raw.as_str(), |(path, _)| path);
         if s.contains('.') && !s.contains('\n') && dir.join(s).is_file() {
-            vm.host.files.insert(s.clone(), Rc::new(fs::read(dir.join(s))?));
+            vm.host.files.insert(s.to_string(), Rc::new(fs::read(dir.join(s))?));
         }
     }
     vm.main().map_err(fail)?;

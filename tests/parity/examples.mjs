@@ -21,13 +21,20 @@ try {
     const { shots, log } = await runScenario(browser, dir, [
       ['step', 1], ['shot', 'first'], ['step', 6], ['shot', 'later'],
     ])
-    for (const msg of log.keys()) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
+    for (const [msg] of log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
     const image = PNG.sync.read(shots.first.png)
     assert.ok(new Set(image.data).size > 30, name + ' must have visible shading')
     const delta = compare(shots.first.png, shots.later.png)
     assert.ok(delta.over > 1, name + ' must animate')
     console.log(name, image.width, image.height, 'ok')
   }
+  fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><script type="module" src="dist/wgpudl.js"></script><gpu-app src="app.gpu"></gpu-app>')
+  fs.writeFileSync(path.join(dir, 'app.gpu'), 'canvas(32, 32)\ndraw screen with "red.frag"\n')
+  fs.writeFileSync(path.join(dir, 'red.frag'), 'void main() { gl_FragColor = vec4(1.,0.,0.,1.); }')
+  const red = await runScenario(browser, dir, [['step', 1], ['shot', 'red']])
+  for (const [msg] of red.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
+  assert.deepEqual([...PNG.sync.read(red.shots.red.png).data.slice(0, 4)], [255, 0, 0, 255])
+  console.log('explicit fragment path ok')
   const server = await serve(root)
   const page = await browser.newPage()
   const errors = []

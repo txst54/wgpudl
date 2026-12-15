@@ -182,10 +182,20 @@ pub fn load(
             Some((a, b)) if !inline => (a, Some(b)),
             _ => (*full, None),
         };
-        let try_file = |ext: &str| include(&format!("{n}{ext}"));
+        let explicit = [".wgsl", ".glsl", ".vert", ".frag"].into_iter().find(|ext| n.ends_with(ext));
+        let try_file = |ext: &str| match explicit {
+            Some(e) if e == ext => file(n).or_else(|| include(n)),
+            Some(_) => None,
+            None => include(&format!("{n}{ext}")),
+        };
         let wgsl = if inline && full.contains("fn ") { Some(full.to_string()) } else { try_file(".wgsl") };
         if let Some(src) = wgsl {
-            for (s, m) in compile_wgsl(&glsl(&src)?).map_err(|e| format!("in shader \"{n}\":\n{e}"))? {
+            let modules = compile_wgsl(&glsl(&src)?).map_err(|e| format!("in shader \"{n}\":\n{e}"))?;
+            if !modules.iter().any(|(s, m)| (*s == Stage::Compute) == compute && entry.is_none_or(|e| e == m.entry)) {
+                let kind = if compute { "compute" } else { "render" };
+                return Err(format!("no matching {kind} entry point in \"{full}\""));
+            }
+            for (s, m) in modules {
                 if (s == Stage::Compute) == compute
                     && entry.is_none_or(|e| e == m.entry)
                     && !out.iter().any(|o| o.0 == s)
@@ -217,8 +227,8 @@ pub fn load(
         }
     }
     if !out.is_empty() {
-        if compute && out.is_empty() {
-            return Err(format!("\"{title}\" has no compute entry point"));
+        if !compute && !out.iter().any(|(s, _)| *s == Stage::Vertex) {
+            return Err(format!("\"{title}\" has no vertex entry point"));
         }
         return Program::link(&title, out);
     }
@@ -227,7 +237,7 @@ pub fn load(
     }
     // a lone fragment shader borrows a vertex shader that provides what it reads, or the built-in fullscreen one
     if vs.is_none() {
-        let (_, f) = fs.as_ref().unwrap();
+        let (_, f) = fs.as_ref().ok_or_else(|| format!("no shader stages in \"{title}\""))?;
         let need = stage_inputs(&glsl(f)?);
         vs = spare_vertex.iter().find_map(|n| {
             let v = include(&format!("{n}.vert"))

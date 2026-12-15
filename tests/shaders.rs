@@ -33,3 +33,20 @@ fn legacy_glsl_compiles() {
     }
     assert_eq!(bad, 0);
 }
+
+#[test]
+fn explicit_shader_paths_and_invalid_entries() {
+    use wgpudl::program::load;
+    let file = |path: &str| match path {
+        "fx/reduce.wgsl" => Some("@compute @workgroup_size(1) fn reduce() {}".to_owned()),
+        "fx/red.frag" => Some("void main(){gl_FragColor=vec4(1.,0.,0.,1.);}".to_owned()),
+        _ => None,
+    };
+    assert!(load(&["fx/reduce.wgsl:reduce"], true, &file, &[]).unwrap().compute.is_some());
+    assert!(load(&["fx/red.frag"], false, &file, &[]).unwrap().fragment.is_some());
+    for (name, compute) in [("fx/reduce.wgsl", false), ("fx/reduce.wgsl:typo", true)] {
+        let msg = load(&[name], compute, &file, &[]).err().unwrap();
+        assert!(msg.contains(name) && msg.contains("entry point"), "{msg}");
+    }
+    assert!(load(&[], false, &file, &[]).is_err());
+}

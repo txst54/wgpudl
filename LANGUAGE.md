@@ -108,7 +108,7 @@ Use `draw shape with paint` for the default transform. With two functions the fi
 
 ## External shaders and draws
 
-Use literal shader stems like `"lit"`. The loader probes `shaders/lit.wgsl`, then `shaders/lit.glsl`, then `shaders/lit.vert` and `shaders/lit.frag`. The browser console may show 404s for alternative extensions during this search. Computed names may escape discovery. A combined GLSL file uses `#vertex` and `#fragment` on separate lines, with shared code above them. Use `#include "common.glsl"` for shared files. A standalone fullscreen GLSL fragment can receive a single UV varying. Supply both stages for WGSL. Select a WGSL entry point with `"shader:entry"`.
+To load a single file directly, use a path relative to the script such as `draw screen with "fx/sky.frag"` or `"fx/update.wgsl:advance"`. For automatic discovery, use literal shader stems like `"lit"`. The loader probes `shaders/lit.wgsl`, then `shaders/lit.glsl`, then `shaders/lit.vert` and `shaders/lit.frag`. The browser console may show 404s for alternative extensions during this search. Computed names may escape discovery. A combined GLSL file uses `#vertex` and `#fragment` on separate lines, with shared code above them. Use `#include "common.glsl"` for shared files. A standalone fullscreen GLSL fragment can receive a single UV varying. Supply both stages for WGSL. Select a WGSL entry point with `"shader:entry"`.
 
 ```text
 let scene = target(1024, 1024, format: "rgba16f")

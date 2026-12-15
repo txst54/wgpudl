@@ -39,7 +39,9 @@ async function load(app, base) {
     else app.file(n, new Uint8Array(await r.arrayBuffer()))
   }
   const list = (s) => (s ? s.split('\n') : [])
-  await Promise.all([...list(app.shaders()).map(shader), ...list(app.assets()).map(asset)])
+  const shaders = list(app.shaders())
+  const paths = new Set(shaders.map(n => n.split(':')[0]))
+  await Promise.all([...shaders.map(shader), ...list(app.assets()).filter(n => !paths.has(n)).map(asset)])
 }
 
 customElements.define('gpu-app', class extends HTMLElement {
