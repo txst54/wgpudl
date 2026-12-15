@@ -43,37 +43,60 @@ async function load(app, base) {
 }
 
 customElements.define('gpu-app', class extends HTMLElement {
+  disconnectedCallback() {
+    this.session?.abort()
+    this.app = null
+  }
   connectedCallback() {
+    this.session = new AbortController()
+    this.dead = false
+    this.inline = this.querySelector('script[type="text/gpu"]')?.textContent ?? this.inline
     this.style.cssText = 'display:inline-block;position:relative;' + this.style.cssText
     this.innerHTML = '<canvas tabindex=0 style="display:block;outline:none"></canvas><canvas style="position:absolute;inset:0;pointer-events:none"></canvas><pre style="position:absolute;left:8px;top:8px;margin:0;pointer-events:none;color:#fff;font:14px monospace;text-shadow:0 0 3px #000"></pre>'
     const [canvas, over] = this.querySelectorAll('canvas')
-    this.boot(canvas, over, this.querySelector('pre')).catch((e) => this.fail(e))
+    const { signal } = this.session
+    this.boot(canvas, over, this.querySelector('pre'), signal).catch((e) => { if (!signal.aborted) this.fail(e) })
   }
   fail(e) {
     this.dead = true
+    this.session.abort()
     console.error(e)
     const box = Object.assign(document.createElement('pre'), { className: 'error', textContent: e.message ?? e })
     box.style.cssText = 'position:absolute;left:0;top:0;min-width:400px;margin:0;padding:16px;background:#300c;color:#fcc;font:13px monospace;white-space:pre-wrap;z-index:9'
     this.append(box)
   }
-  async boot(canvas, over, hud) {
+  async boot(canvas, over, hud, signal) {
     await ready
-    const base = new URL(this.getAttribute('src'), document.baseURI)
-    const r = await get(base)
-    if (!r) throw `cannot load ${base}`
-    const app = (this.app = new App(this.getAttribute('src'), await r.text()))
-    await load(app, base)
-    await app.start(canvas, performance.now())
+    const src = this.getAttribute('src')
+    const base = new URL(src || '.', document.baseURI)
+    const source = src ? await (await get(base))?.text() : this.inline
+    if (signal.aborted) return
+    if (source == null) throw new Error(src ? `cannot load ${base}` : 'Provide src or a <script type="text/gpu"> inside gpu-app')
+    const app = new App(src || 'inline.gpu', source)
+    try {
+      await load(app, base)
+      if (signal.aborted) return
+      await app.start(canvas, performance.now())
+    } catch (error) {
+      if (!signal.aborted) app.free()
+      throw error
+    } finally {
+      if (signal.aborted) app.free()
+    }
+    if (signal.aborted) return
+    this.app = app
+    signal.addEventListener('abort', () => app.free(), { once: true })
+    const listen = (name, fn) => window.addEventListener(name, fn, { signal })
     if (app.title()) document.title = app.title()
     const fit = () => app.resize(app.fills() ? innerWidth : app.width(), app.fills() ? innerHeight : app.height())
     const size = () => { over.width = app.width(); over.height = app.height(); for (const c of [canvas, over]) { c.style.width = app.width() + 'px'; c.style.height = app.height() + 'px' } }
-    const go = (f) => { if (this.dead) return; try { const x = f(); this.drain(app); return x } catch (e) { this.fail(e) } }
-    if (app.fills()) { Object.assign(this.style, { position: 'fixed', inset: 0 }); go(fit); addEventListener('resize', () => go(() => { fit(); size() })) }
+    const go = (f) => { if (signal.aborted || this.dead) return; try { const x = f(); this.drain(app); return x } catch (e) { this.fail(e) } }
+    if (app.fills()) { Object.assign(this.style, { position: 'fixed', inset: 0 }); go(fit); listen('resize', () => go(() => { fit(); size() })) }
     size()
     this.panel(app, go)
 
-    addEventListener('keydown', (e) => { if (go(() => app.key(keyName(e), true)) && !e.metaKey && !e.ctrlKey) e.preventDefault() })
-    addEventListener('keyup', (e) => go(() => app.key(keyName(e), false)))
+    listen('keydown', (e) => { if (go(() => app.key(keyName(e), true)) && !e.metaKey && !e.ctrlKey) e.preventDefault() })
+    listen('keyup', (e) => go(() => app.key(keyName(e), false)))
     const at = (kind) => (e) => go(() => app.pointer(kind, e.offsetX, e.offsetY, e.screenX, e.screenY, e.button, e.deltaY ?? 0))
     canvas.addEventListener('mousedown', at('press'))
     canvas.addEventListener('mouseup', at('release'))
@@ -84,7 +107,7 @@ customElements.define('gpu-app', class extends HTMLElement {
     const ctx = over.getContext('2d')
     const frame = () => {
       go(() => app.frame(performance.now(), Date.now()))
-      if (this.dead) return
+      if (signal.aborted || this.dead) return
       const t = JSON.parse(app.texts())
       ctx.clearRect(0, 0, over.width, over.height)
       for (const [s, x, y, font, color] of t) { ctx.font = font; ctx.fillStyle = color; ctx.fillText(s, x, y) }
@@ -100,11 +123,20 @@ customElements.define('gpu-app', class extends HTMLElement {
   drain(app) {
     const logs = app.logs()
     if (logs) console.log(logs)
+    const { signal } = this.session
     const t = app.timers()
     for (let i = 0; i < t.length; i += 3) {
       const [s, repeat, id] = t.slice(i, i + 3)
-      const run = () => { if (this.dead) return false; try { const x = app.tick(id); this.drain(app); return x } catch (e) { this.fail(e) } }
-      if (repeat) { const h = setInterval(() => { if (!run()) clearInterval(h) }, s * 1000) } else setTimeout(run, s * 1000)
+      const run = () => { if (signal.aborted || this.dead) return false; try { const x = app.tick(id); this.drain(app); return x } catch (e) { this.fail(e) } }
+      const cancel = () => repeat ? clearInterval(idle) : clearTimeout(idle)
+      const tick = () => {
+        if (!run() || !repeat) {
+          cancel()
+          signal.removeEventListener('abort', cancel)
+        }
+      }
+      const idle = repeat ? setInterval(tick, s * 1000) : setTimeout(tick, s * 1000)
+      signal.addEventListener('abort', cancel, { once: true })
     }
   }
   panel(app, go) {

@@ -31,7 +31,7 @@ Create **index.html**.
 <gpu-app src="app.gpu"></gpu-app>
 ```
 
-Save the four-line script above as **app.gpu**.
+Save the four-line script above as **app.gpu**. To keep the entire app in one HTML file, put it inside `<gpu-app><script type="text/gpu">…</script></gpu-app>` as shown in [inline.html](examples/inline.html).
 
 Run `python3 -m http.server 8000` from the app directory. Open [localhost:8000](http://localhost:8000) in a WebGPU browser. Change **speed** to reverse or pause the rings. Edit the script and reload. No per-app build step is needed. Deployment needs HTTPS or localhost and a server that serves WebAssembly as `application/wasm`.
 
