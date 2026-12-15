@@ -521,7 +521,7 @@ return data;
             E::Field(k) if self.inst == 0 => Place::Field(*k),
             E::Field(k) => Place::Receiver(self.stage?, *k),
             E::Local(k) if self.inst != 0 => Place::Captured(self.stage?, *self.captures.get(&(self.inst, *k))?),
-            E::Var(n) if &**n != "fragCoord" => Place::Var(n.clone()),
+            E::Var(n) if !matches!(&**n, "fragCoord" | "pi" | "tau") => Place::Var(n.clone()),
             E::Local(k) if self.inst == 0 && !self.own.contains(k) => Place::Local(*k),
             E::Member(o, n, _) => Place::Member(Box::new(self.place(o)?), n.clone()),
             _ => return None,
@@ -1097,6 +1097,8 @@ return data;
             return self.uniform(p);
         }
         Ok(match e {
+            E::Var(n) if &**n == "pi" => x(float(std::f64::consts::PI), T::F),
+            E::Var(n) if &**n == "tau" => x(float(std::f64::consts::TAU), T::F),
             E::Var(n) if &**n == "fragCoord" => {
                 if !self.fragment {
                     return err("fragCoord requires a fragment shader");

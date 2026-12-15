@@ -153,6 +153,30 @@ draw screen with inspect
   for (const [msg] of reservoirs.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
   assert.deepEqual([...PNG.sync.read(reservoirs.shots.second.png).data.slice(0, 4)], [64, 128, 191, 255])
   console.log('six attachments carrying two reservoirs, position and normal ok')
+  fs.writeFileSync(entry, `canvas(8, 8)
+struct Small
+  color: vec3
+struct Large
+  extra: vec4, color: vec3
+fn small(uv: vec2) -> Small = Small((fragCoord.xy / 8, .25))
+fn large(uv: vec2) -> Large
+  let colors: vec3[2] = fill(2, (fragCoord.xy / 8, .75))
+  return Large(vec4(0), colors[1])
+let wide = false
+producer := large if wide else small
+fn show(uv: vec2) -> vec3 = sample(producer, uv).color
+on frame
+  draw screen with show
+  wide = not wide
+`)
+  const changes = await runScenario(browser, dir, [
+    ['step', 1], ['shot', 'small'], ['step', 1], ['shot', 'large'], ['step', 1], ['shot', 'back'],
+  ])
+  for (const [msg] of changes.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
+  for (const [name, blue] of [['small', 64], ['large', 191], ['back', 64]]) {
+    assert.deepEqual([...PNG.sync.read(changes.shots[name].png).data.slice(0, 4)], [16, 16, blue, 255], name)
+  }
+  console.log('switching pass layouts preserves fragment coordinates and field reads ok')
   const mixed = await runScenario(browser, root, [['step', 1], ['shot', 'mixed']], {page: 'examples/modules/index.html'})
   for (const [msg] of mixed.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
   const scene = PNG.sync.read(mixed.shots.mixed.png)

@@ -229,10 +229,10 @@ pub fn compile(
 mod tests {
     use super::*;
     #[test]
-    fn vector_mix_keeps_native_rounding() {
+    fn gpu_math_keeps_native_mix_and_constant_angles() {
         let (p, _) = crate::lang::modules::link(
             "mix.gpu",
-            "fn shade(uv: vec2) -> vec3 = mix(vec3(uv.x), vec3(1), uv.y)",
+            "fn shade(uv: vec2) -> vec3 = mix(vec3(uv.x * pi), vec3(tau), uv.y)",
             &|_| None,
         )
         .unwrap();
@@ -245,6 +245,7 @@ mod tests {
         )
         .unwrap();
         assert!(stage.wgsl.contains("mix("));
+        assert!(stage.inputs.is_empty());
     }
 
     #[test]

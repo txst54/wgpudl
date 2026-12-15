@@ -122,6 +122,10 @@ Indent blocks or write a short body after `:`. Use `//` for comments. Blocks sup
 
 CPU numbers use 64-bit floats. Vectors and matrices store 32-bit components. Scalar math such as `sin`, `abs`, `floor` and `sqrt` maps over vectors and lists. Operations like `dot`, `cross`, `normalize`, `mix` and `slerp` also work elementwise on lists of matching lengths. `min(xs)`, `max(xs)` and `sum(xs)` reduce a list.
 
+GPU functions can allocate a fixed-size local array with `fill(17, emptyDirect())`. The length must be an integer literal from 1 to 65536. Each invocation evaluates the initializer once and copies the value into each slot. Omitting the initializer fills the array with floating-point zeros. Large arrays may exceed device resources.
+
+Use `normalize(v)` when a zero vector should stay zero. For nonzero vectors, `unit(v)` uses the GPU’s native normalization instruction. GPU `mix(a, b, t)` also uses the native operation. The compiler emits `pi` and `tau` as floating-point constants so the GPU can fold expressions that use them. Expanding the arithmetic can change rounding enough to select different samples in a stochastic renderer.
+
 ### Classes
 
 Constructor parameters and class-level `let` declarations become fields. Methods refer to them by name.
@@ -189,6 +193,23 @@ Use `draw shape with paint` for the default transform. With two functions the fi
 - `sample(image, uv)` returns RGBA from a texture or color target at mip level zero. When `image` names a function, it runs as a fullscreen pass at the destination size. Its output is shared by all its consumers in that draw. Dependencies run before their consumers. Cycles of current-frame dependencies are an error. Use `previous(uv)` in a sampled function for frame history.
 - Render functions use the GPU math subset. An inline shader such as `draw screen with uv -> tint * uv.x` can capture a local `tint`. A method used as a render stage can read its receiver’s fields. Use ordinary named functions for nested math calls. Render functions cannot write storage or launch draws. For multiple attachments, declare a struct or fixed-size array result.
 
+Fragment functions and their helpers can read `fragCoord`, a `vec3` containing pixel coordinates and depth. The top-left pixel center is `(.5, .5)` even with a bottom-left canvas origin. Divide `fragCoord.xy` by the target size to get normalized texture coordinates.
+
+### Ray queries
+
+The [BVH module](std/bvh.gpu) shares one triangle traversal between CPU and GPU functions. Build the tree once from consecutive triples of vertices. The caller supplies a normalized direction and a distance limit.
+
+```text
+import tree from "wgpudl/std/bvh.gpu"
+tree.nodes = bvh([(-1,-1,0), (1,-1,0), (0,1,0)])
+fn shade(pos: vec2) -> vec3
+  let hit = tree.nearest((pos,-1), (0,0,1), 10)
+  return abs(hit.normal)
+draw screen with shade
+```
+
+A hit returns distance `t` and the triangle normal. A miss returns the distance limit and a zero normal.
+
 ### Vertex outputs, instances and shadows
 
 For a named color function, a parameter can also name a function in its own module. The compiler evaluates that function at each vertex and interpolates its numeric or vector result. Explicit draw inputs and mesh attributes take precedence. Use `flat: "kind"` or `flat: ["kind", "id"]` to turn interpolation off for selected color inputs.
@@ -249,6 +270,8 @@ Both history forms start at zero and use two sets of attachments. A history-only
 - Use nested records, fixed arrays, `float`, `vec2` through `vec4`, `mat3`, `mat4`, `int` and `bool`. Floats pack four per RGBA32F texture. Integers and flags pack separately into RGBA32Sint textures, preserving signed IDs. Reads use the nearest texel and clamp at the edges.
 - A packed output needs a consumer or a matching `target(layout: ...)`. Select a display color in the final screen pass. Packed outputs do not support blending.
 - The compiler supports up to eight attachments. Each uses 16 bytes per pixel per frame. The device may have lower limits for attachment count, bytes per sample or textures read by one stage. The compiler checks those limits before submitting a draw.
+
+The [path tracer](https://github.com/txst54/webgl-pathtracer/blob/67832df6653d1fcd125231484c66c5496dcc7556/integrators.gpu) switches producers at runtime. Each producer declares a `direct` field, so the same consumer can read `sample(gather, uv).direct` in every mode. When the selected output type changes, the compiler checks the cached layout and recompiles the consumer if needed. Only the GI pass adds an indirect reservoir.
 
 ## External shaders and draws
 

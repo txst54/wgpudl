@@ -111,10 +111,10 @@ This writes the fifth frame at a fixed 16 ms timestep. The runner loads local sh
 
 ## Example branches
 
-See the [measured line counts and image comparisons](tests/parity/RESULTS.md). Each app has two to four script modules and a three-line HTML entry point. Four use script functions throughout. The path tracer also uses inline GLSL blocks for its rendering algorithms. Clone the `wgpudl` branch with `--recurse-submodules` to include its pinned runtime.
+See the [measured line counts and image comparisons](tests/parity/RESULTS.md). Each app has two to four script modules and a three-line HTML entry point. All five use typed script functions for CPU and GPU work. None contains embedded GLSL or WGSL. Clone the `wgpudl` branch with `--recurse-submodules` to include its pinned runtime.
 
 - [Menger](https://github.com/txst54/cs354h-menger/tree/wgpudl) builds geometry recursively and regenerates it when the level changes.
 - [Skinning](https://github.com/txst54/cs354h-skinning/tree/wgpudl) poses a rig and draws thumbnails into separate targets.
 - [Minecraft](https://github.com/txst54/cs354h-minecraft/tree/wgpudl) generates terrain chunks and instances cubes.
-- [Path tracer](https://github.com/txst54/webgl-pathtracer/tree/wgpudl) switches among five pass chains with automatic history textures.
+- [Path tracer](https://github.com/txst54/webgl-pathtracer/tree/wgpudl) switches among five renderers. Its [integrators](https://github.com/txst54/webgl-pathtracer/blob/wgpudl/integrators.gpu) return records that the compiler packs into two, four or six textures.
 - [Cloth](https://github.com/txst54/wasm-cloth-sim/tree/wgpudl) uses `gpu for` to compile constraints, neighborhood queries and normal accumulation to WGSL.
