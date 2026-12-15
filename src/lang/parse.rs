@@ -278,6 +278,13 @@ impl Parser<'_> {
                 }
                 self.op(",");
             }
+            if &*event == "change" && !self.ns.is_empty() {
+                for item in &mut filter {
+                    if let V::Str(name) = item {
+                        *name = format!("{}{name}", self.ns).into();
+                    }
+                }
+            }
             let body = self.function_body(event.clone(), vec![], false, None)?;
             self.prog.handlers.push(Handler { event, filter, body });
             return Ok(());

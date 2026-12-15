@@ -84,6 +84,14 @@ draw screen with result
     assert.ok(Math.abs(first - value) <= 1, `${shot} expected ${value}, got ${first}`)
   }
   console.log('once-per-frame feedback ok')
+  const mixed = await runScenario(browser, root, [['step', 1], ['shot', 'mixed']], {page: 'examples/modules/index.html'})
+  for (const [msg] of mixed.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
+  const scene = PNG.sync.read(mixed.shots.mixed.png)
+  const pixel = (x, y) => scene.data.subarray((x + y * scene.width) * 4, (x + y * scene.width) * 4 + 3)
+  assert.equal(scene.width, 800)
+  assert.ok(pixel(200, 10)[1] > pixel(200, 390)[1], 'script waves get lighter toward the top')
+  assert.ok(pixel(600, 10)[0] > pixel(600, 390)[0], 'GLSL sky is above the grass')
+  console.log('mixed script and GLSL coordinates ok')
   const server = await serve(root)
   const page = await browser.newPage()
   const errors = []

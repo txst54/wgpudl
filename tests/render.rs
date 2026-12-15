@@ -106,3 +106,22 @@ fn records_and_pass_history() {
     let e = check("fn shade(uv) = {color: uv}.unknown\ndraw screen with shade\n").unwrap_err();
     assert!(e.msg.contains("unknown"), "{e:?}");
 }
+
+#[test]
+fn share_record_helpers_with_the_cpu_and_compute() {
+    let src = r#"
+fn material(t) = {color: (t,t,1), amount: .5}
+let a = material(2)
+print(a.color.x * a.amount)
+let q = [0,0,0]
+gpu for i in q.len
+  let m = material(i)
+  q[i] = m.color.x * m.amount
+fn shade(uv) = material(uv.x).color
+draw screen with shade
+"#;
+    let mut vm = Vm::new(parse(src, &builtins::find).unwrap());
+    vm.main().unwrap();
+    assert_eq!(vm.host.log, ["1"]);
+    vm.run(&vm.prog.frame.clone().unwrap()).unwrap();
+}

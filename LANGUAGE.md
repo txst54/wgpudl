@@ -26,7 +26,7 @@ draw box() with shade
 Use an alias to isolate a module's globals, functions, classes and shader declarations. In this example both modules export `paint`. Qualified references work in CPU code and GPU expressions.
 
 ```text
-canvas(800, 400, origin: "bottom-left")
+canvas(800, 400)
 import water from "water/main.gpu"
 import land from "land/main.gpu"
 draw screen with water.paint, viewport: (0, 0, 400, 400)
@@ -40,7 +40,7 @@ let tint = (.1, .45, .9)
 fn paint(uv) = tint * (.7 + .3 * cos(30 * uv.y - time))
 ```
 
-**land/main.gpu** can embed a fallback shader with the same name. When mixing GLSL with script draws, set `origin: "bottom-left"` on the canvas so the generated stages use the same raster convention as GLSL.
+**land/main.gpu** can embed a fallback shader with the same name. The runtime detects literal GLSL shaders before the first draw and selects bottom-left raster coordinates for the canvas. Set `origin: "bottom-left"` explicitly to keep that convention even when porting the last GLSL shader to script. See the [runnable example](examples/modules/main.gpu).
 
 ```text
 let tint = (.1, .6, .25)

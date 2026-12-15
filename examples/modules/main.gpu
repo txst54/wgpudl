@@ -1,0 +1,6 @@
+canvas(800, 400)
+import water from "water.gpu"
+import land from "land.gpu"
+
+draw screen with water.paint, viewport: (0, 0, 400, 400)
+draw screen with land.paint, viewport: (400, 0, 400, 400)

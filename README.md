@@ -38,14 +38,14 @@ Run `python3 -m http.server 8000` from the app directory. Open [localhost:8000](
 ## Split an app into modules
 
 ```text
-import sky from "sky.gpu"
-import hills from "hills.gpu"
-import "controls.gpu"
-draw screen with sky.paint
-draw terrain with hills.paint
+canvas(800, 400)
+import water from "water.gpu"
+import land from "land.gpu"
+draw screen with water.paint, viewport: (0, 0, 400, 400)
+draw screen with land.paint, viewport: (400, 0, 400, 400)
 ```
 
-A plain import shares the surrounding scope. An alias gives functions, globals and fallback shaders a separate namespace. [Module examples](LANGUAGE.md#modules) show how two modules can each define `paint` and use their own uniforms and includes.
+Run [this example](examples/modules/main.gpu) at [localhost:8000/examples/modules/](http://localhost:8000/examples/modules/) when serving the repository. A plain import shares the surrounding scope. An alias gives functions, globals and fallback shaders a separate namespace. [Module examples](LANGUAGE.md#modules) show how two modules can each define `paint` and use their own uniforms and includes.
 
 ## One function can run in multiple places
 

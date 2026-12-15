@@ -115,6 +115,22 @@ impl Vm {
     }
     pub fn main(&mut self) -> R<()> {
         let p = self.prog.clone();
+        // A GLSL pass flips the entire presentation target. Pick its convention
+        // before compiling the first script draw, independent of draw order.
+        self.host.bottom_left = p.shaders.iter().any(|name| {
+            let path = name.split(':').next().unwrap();
+            if path.ends_with(".wgsl") {
+                return false;
+            }
+            if [".vert", ".frag", ".glsl"].iter().any(|ext| path.ends_with(ext)) {
+                return true;
+            }
+            let exists = |ext: &str| {
+                self.host.files.contains_key(&format!("shaders/{path}.{ext}"))
+                    || self.host.files.contains_key(&format!("{path}.{ext}"))
+            };
+            !exists("wgsl") && ["glsl", "vert", "frag"].iter().any(|ext| exists(ext))
+        });
         for q in &p.params {
             self.stack.clear();
             self.globals[q.global] = self.eval(&q.init, 0).map_err(|e| at(e, q.line))?;

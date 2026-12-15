@@ -1,0 +1,11 @@
+let tint = (.61, .81, .3)
+shader paint = """
+#fragment
+uniform vec3 tint;
+varying vec2 uv;
+void main() {
+    float ridge = .55 + .1 * sin(8. * uv.x) + .04 * sin(19. * uv.x);
+    vec3 grass = tint * (.55 + .45 * smoothstep(.0, .55, uv.y));
+    gl_FragColor = vec4(mix(grass, vec3(1.,.85,.62), step(ridge, uv.y)), 1.);
+}
+"""

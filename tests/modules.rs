@@ -62,3 +62,23 @@ fn diagnostics() {
         assert!(e.contains(msg), "{e}");
     }
 }
+
+#[test]
+fn events_follow_namespace_and_mixed_draws_agree_on_origin() {
+    let body = "param speed = 1 in 0..5\non change \"speed\": print(speed)";
+    let src = r#"import a from "left.gpu"
+import b from "right.gpu"
+draw screen with uv -> uv.x
+shader paint = """
+#fragment
+void main(){ gl_FragColor=vec4(1.); }
+"""
+draw screen with paint
+"#;
+    let (p, _) = link("app.gpu", src, &|_| Some(body.into())).unwrap();
+    let mut vm = Vm::new(p);
+    vm.main().unwrap();
+    assert!(vm.host.bottom_left);
+    assert!(vm.set_param("a.speed", 4.).unwrap());
+    assert_eq!(vm.host.log, ["4"]);
+}

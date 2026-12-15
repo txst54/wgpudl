@@ -11,22 +11,13 @@ function count(dir) {
       if (file.isDirectory()) { visit(name); continue }
       if (!file.isFile() || !/\.(gpu|html|glsl|wgsl|frag|vert|m?js|ts|rs)$/.test(name)) continue
       const text = fs.readFileSync(name, 'utf8')
-      const lines = text.split(/\r?\n/)
+      const lines = text.replace(/\/\*[\s\S]*?\*\//g, block => block.replace(/[^\n]/g, ' ')).split(/\r?\n/)
       if (lines.at(-1) === '') lines.pop()
       result.files++
       result.lines += lines.length
-      let embedded = false, comment = false
+      let embedded = false
       for (const raw of lines) {
-        let line = raw.trimStart()
-        if (comment) {
-          if (!line.includes('*/')) continue
-          line = line.slice(line.indexOf('*/') + 2).trimStart()
-          comment = false
-        }
-        if (line.startsWith('/*')) {
-          if (!line.includes('*/')) { comment = true; continue }
-          line = line.slice(line.indexOf('*/') + 2).trimStart()
-        }
+        const line = raw.trimStart()
         if (!line || line.startsWith('//')) continue
         result.code++
         if (/\.(glsl|wgsl|frag|vert)$/.test(name) || (embedded && !line.startsWith('"""'))) result.shaderCode++
