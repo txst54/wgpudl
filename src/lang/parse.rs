@@ -35,6 +35,8 @@ impl Frame {
     }
 }
 
+type Params = (Vec<(Name, Option<E>)>, Vec<Option<Type>>);
+
 pub struct Parser<'a> {
     sources: &'a super::modules::Sources,
     ns: String,
@@ -45,6 +47,8 @@ pub struct Parser<'a> {
     builtin: &'a dyn Fn(&str) -> Option<V>,
     prog: Program,
     frame_body: Vec<St>,
+    declarations: HashMap<String, usize>,
+    ends: HashMap<usize, usize>,
 }
 
 pub fn parse(src: &str, builtin: &dyn Fn(&str) -> Option<V>) -> R<Program> {
@@ -65,8 +69,14 @@ pub(super) fn tokens(
         builtin,
         prog: Program::default(),
         frame_body: vec![],
+        declarations: HashMap::new(),
+        ends: HashMap::new(),
     };
-    p.prescan();
+    p.prescan()?;
+    for name in p.declarations.keys().cloned().collect::<Vec<_>>() {
+        p.resolve_type(&name)?;
+    }
+    p.i = 0;
     let mut body = vec![];
     while *p.peek() != T::End {
         p.ns = sources.scope(p.line()).into();
@@ -74,7 +84,16 @@ pub(super) fn tokens(
     }
     let slots = p.frames[0].slots;
     let def = |name: &str, body| {
-        Rc::new(FnDef { name: name.into(), params: vec![], slots, captures: vec![], body, memo: false })
+        Rc::new(FnDef {
+            name: name.into(),
+            params: vec![],
+            param_types: vec![],
+            return_type: None,
+            slots,
+            captures: vec![],
+            body,
+            memo: false,
+        })
     };
     p.prog.main = Some(def("main", body));
     if !p.frame_body.is_empty() {
@@ -158,7 +177,7 @@ impl Parser<'_> {
     }
 
     /// Register every top-level name first, so functions can mention globals declared further down.
-    fn prescan(&mut self) {
+    fn prescan(&mut self) -> R<()> {
         let (mut depth, mut nest, mut bol) = (0, 0, true);
         for k in 0..self.t.len() {
             match &self.t[k].0 {
@@ -186,8 +205,16 @@ impl Parser<'_> {
                         Some((T::Id(n), _)) => Some(n.clone()),
                         _ => None,
                     };
+                    if matches!(w.as_str(), "type" | "struct" | "class") {
+                        if let Some(n) = name(k + 1) {
+                            let full = format!("{}{n}", self.ns);
+                            if Type::builtin(&n) || self.declarations.insert(full, k).is_some() {
+                                return Err(Error::new(self.t[k].1, format!("duplicate type `{n}`")));
+                            }
+                        }
+                    }
                     match w.as_str() {
-                        "fn" | "class" | "param" => {
+                        "fn" | "class" | "struct" | "param" => {
                             if let Some(n) = name(k + 1) {
                                 self.global(&n, false);
                             }
@@ -214,7 +241,7 @@ impl Parser<'_> {
                                     T::Id(n)
                                         if d == 0
                                             && head
-                                            && matches!(self.t[j + 1].0, T::Op("=" | ",") | T::Newline) =>
+                                            && matches!(self.t[j + 1].0, T::Op("=" | "," | ":") | T::Newline) =>
                                     {
                                         let n = n.clone();
                                         self.global(&n, false);
@@ -225,7 +252,13 @@ impl Parser<'_> {
                                 j += 1;
                             }
                         }
-                        n if matches!(self.t.get(k + 1), Some((T::Op(":="), _))) => {
+                        n if matches!(self.t.get(k + 1), Some((T::Op(":="), _)))
+                            || (matches!(self.t.get(k + 1), Some((T::Op(":"), _)))
+                                && self.t[k + 2..]
+                                    .iter()
+                                    .take_while(|(t, _)| !matches!(t, T::Newline | T::End | T::Op(";")))
+                                    .any(|(t, _)| *t == T::Op(":="))) =>
+                        {
                             let n = n.to_string();
                             self.global(&n, true);
                         }
@@ -236,6 +269,81 @@ impl Parser<'_> {
             }
             bol = false;
         }
+        Ok(())
+    }
+
+    fn annotation(&mut self) -> R<Type> {
+        let mut n = self.ident()?.to_string();
+        while self.op(".") {
+            n.push('.');
+            n.push_str(&self.ident()?);
+        }
+        let mut ty =
+            if Type::builtin(&n) { Type::Named(n.into()) } else { self.resolve_type(&format!("{}{n}", self.ns))? };
+        while self.op("[") {
+            let size = if self.op("]") {
+                None
+            } else {
+                let T::Num(n) = self.next() else { return self.err("expected an array length") };
+                if n.fract() != 0. || !(1.0..=4294967295.).contains(&n) {
+                    return self.err("expected a positive integer array length");
+                }
+                self.want("]")?;
+                Some(n as usize)
+            };
+            ty = Type::Array(Box::new(ty), size);
+        }
+        Ok(ty)
+    }
+
+    // Resolve forward references on demand, restoring the caller's token cursor and namespace.
+    fn resolve_type(&mut self, full: &str) -> R<Type> {
+        if let Some(t) = self.prog.types.get(full) {
+            return Ok(t.clone());
+        }
+        let Some(index) = self.declarations.get_mut(full) else { return self.err(format!("unknown type `{full}`")) };
+        let start = std::mem::replace(index, usize::MAX);
+        if start == usize::MAX {
+            return self.err(format!("recursive type `{full}`"));
+        }
+        let saved = self.i;
+        self.i = start;
+        let ns = std::mem::replace(&mut self.ns, self.sources.scope(self.t[start].1).into());
+        let ty = if self.word("type") {
+            self.ident()?;
+            self.want("=")?;
+            let t = self.annotation()?;
+            self.end()?;
+            t
+        } else if self.word("struct") {
+            self.ident()?;
+            self.op(":");
+            if !matches!((self.peek(), self.at(1)), (T::Newline, T::Indent)) {
+                return self.err("expected indented struct fields");
+            }
+            self.i += 2;
+            let mut fields = vec![];
+            while *self.peek() != T::Dedent {
+                let field = self.ident()?;
+                if fields.iter().any(|(n, _)| n == &field) {
+                    return self.err(format!("duplicate field `{field}`"));
+                }
+                self.want(":")?;
+                fields.push((field, self.annotation()?));
+                if !self.op(",") {
+                    self.end()?
+                }
+            }
+            self.i += 1;
+            Type::Record(full.into(), fields)
+        } else {
+            Type::Named(full.into())
+        };
+        self.ends.insert(start, self.i);
+        self.prog.types.insert(full.into(), ty.clone());
+        self.i = saved;
+        self.ns = ns;
+        Ok(ty)
     }
     fn global(&mut self, n: &str, derived: bool) -> usize {
         let name = format!("{}{n}", self.ns);
@@ -252,6 +360,30 @@ impl Parser<'_> {
 
     fn top(&mut self, body: &mut Vec<St>) -> R<()> {
         let line = self.line();
+        if (self.is_word("type") || self.is_word("struct")) && self.ends.contains_key(&self.i) {
+            let end = self.ends[&self.i];
+            if self.word("struct") {
+                let name = self.ident()?;
+                let g = self.global(&name, false);
+                let ty = self.prog.types[&format!("{}{name}", self.ns)].clone();
+                let Type::Record(_, fields) = &ty else { unreachable!() };
+                let map =
+                    E::Map(fields.iter().enumerate().map(|(i, (n, _))| (E::Lit(V::str(n)), E::Local(i))).collect());
+                let f = FnDef {
+                    name,
+                    params: fields.iter().map(|(n, _)| (n.clone(), None)).collect(),
+                    param_types: fields.iter().map(|(_, t)| Some(t.clone())).collect(),
+                    slots: fields.len(),
+                    return_type: Some(ty),
+                    captures: vec![],
+                    body: vec![St { line, s: S::Return(Some(map)) }],
+                    memo: false,
+                };
+                self.prog.fns.push((g, Rc::new(f)));
+            }
+            self.i = end;
+            return Ok(());
+        }
         if self.word("fn") || (self.is_word("memo") && matches!(self.at(1), T::Id(w) if w == "fn")) {
             let memo = self.word("memo");
             if memo {
@@ -285,13 +417,13 @@ impl Parser<'_> {
                     }
                 }
             }
-            let body = self.function_body(event.clone(), vec![], false, None)?;
+            let body = self.function_body(event.clone(), Params::default(), false, None)?;
             self.prog.handlers.push(Handler { event, filter, body });
             return Ok(());
         }
         if self.word("every") {
             let t = self.expr()?;
-            let body = self.function_body("every".into(), vec![], false, None)?;
+            let body = self.function_body("every".into(), Params::default(), false, None)?;
             let E::Lit(v) = t else { return Err(Error::new(line, "`every` takes a constant number of seconds")) };
             self.prog.handlers.push(Handler { event: "every".into(), filter: vec![v], body });
             return Ok(());
@@ -341,7 +473,7 @@ impl Parser<'_> {
     fn class(&mut self) -> R<()> {
         let name = self.ident()?;
         let g = self.global(&name, false);
-        let params = if self.is_op("(") { self.params()? } else { vec![] };
+        let (params, param_types) = if self.is_op("(") { self.params()? } else { Params::default() };
         self.op(":");
         // fields = parameters + every `let` in the class body
         let mut fields: Vec<Name> = params.iter().map(|p| p.0.clone()).collect();
@@ -368,7 +500,7 @@ impl Parser<'_> {
                                     j += 1;
                                     continue;
                                 }
-                                T::Id(n) if head && matches!(self.t[j + 1].0, T::Op("=" | ",") | T::Newline) => {
+                                T::Id(n) if head && matches!(self.t[j + 1].0, T::Op("=" | "," | ":") | T::Newline) => {
                                     fields.push(n.as_str().into())
                                 }
                                 _ => {}
@@ -402,7 +534,7 @@ impl Parser<'_> {
             while !matches!(self.peek(), T::Dedent) {
                 if self.word("fn") {
                     let n = self.ident()?;
-                    let ps = if self.is_op("(") { self.params()? } else { vec![] };
+                    let ps = if self.is_op("(") { self.params()? } else { Params::default() };
                     methods.push(self.function_body(n, ps, false, Some(fields.clone()))?);
                 } else {
                     let s = self.stmt()?;
@@ -414,8 +546,18 @@ impl Parser<'_> {
             self.end()?
         }
         let f = self.frames.pop().unwrap();
-        let init = Rc::new(FnDef { name: name.clone(), params, slots: f.slots, captures: vec![], body, memo: false });
-        let class = Class { name, fields: fields.to_vec(), init, methods: Default::default() };
+        let init = Rc::new(FnDef {
+            name: name.clone(),
+            params,
+            param_types,
+            return_type: None,
+            slots: f.slots,
+            captures: vec![],
+            body,
+            memo: false,
+        });
+        let class =
+            Class { name: self.prog.globals[g].clone(), fields: fields.to_vec(), init, methods: Default::default() };
         class.methods.set(methods).ok();
         self.prog.classes.push((g, Rc::new(class)));
         Ok(())
@@ -423,11 +565,13 @@ impl Parser<'_> {
 
     // ------------------------------------------------------------ functions
 
-    fn params(&mut self) -> R<Vec<(Name, Option<E>)>> {
+    fn params(&mut self) -> R<Params> {
         self.want("(")?;
         let mut v = vec![];
+        let mut types = vec![];
         while !self.op(")") {
             let n = self.ident()?;
+            types.push(if self.op(":") { Some(self.annotation()?) } else { None });
             let d = if self.op("=") { Some(self.expr()?) } else { None };
             v.push((n, d));
             if !self.op(",") && !self.is_op(")") {
@@ -435,11 +579,11 @@ impl Parser<'_> {
                 return self.err(format!("expected `,` or `)`, found {s}"));
             }
         }
-        Ok(v)
+        Ok((v, types))
     }
 
     fn function(&mut self, name: Name, memo: bool) -> R<Rc<FnDef>> {
-        let ps = if self.is_op("(") { self.params()? } else { vec![] };
+        let ps = if self.is_op("(") { self.params()? } else { Params::default() };
         self.function_body(name, ps, memo, None)
     }
 
@@ -447,10 +591,11 @@ impl Parser<'_> {
     fn function_body(
         &mut self,
         name: Name,
-        params: Vec<(Name, Option<E>)>,
+        (params, param_types): Params,
         memo: bool,
         class: Option<Rc<Vec<Name>>>,
     ) -> R<Rc<FnDef>> {
+        let return_type = if self.op("->") { Some(self.annotation()?) } else { None };
         let mut f = Frame::new(class);
         for p in &params {
             f.add(&p.0);
@@ -465,7 +610,7 @@ impl Parser<'_> {
             self.block()?
         };
         let f = self.frames.pop().unwrap();
-        Ok(Rc::new(FnDef { name, params, slots: f.slots, captures: f.captures, body, memo }))
+        Ok(Rc::new(FnDef { name, params, param_types, return_type, slots: f.slots, captures: f.captures, body, memo }))
     }
 
     fn lambda(&mut self, params: Vec<Name>) -> R<E> {
@@ -480,6 +625,8 @@ impl Parser<'_> {
         let f = self.frames.pop().unwrap();
         Ok(E::Lambda(Rc::new(FnDef {
             name: "lambda".into(),
+            param_types: vec![],
+            return_type: None,
             params: params.into_iter().map(|p| (p, None)).collect(),
             slots: f.slots,
             captures: f.captures,
@@ -699,12 +846,18 @@ impl Parser<'_> {
             }
             _ => {}
         }
-        if let (T::Id(n), T::Op(":=")) = (self.peek().clone(), self.at(1)) {
+        if let (T::Id(n), T::Op(":=" | ":")) = (self.peek().clone(), self.at(1)) {
             let Some((g, true)) = self.globals.get(&format!("{}{n}", self.ns)).copied() else {
                 return self.err("`:=` (derived values) only works at the top level");
             };
-            self.i += 2;
-            let e = self.expr()?;
+            self.i += 1;
+            let ty = if self.op(":") { Some(self.annotation()?) } else { None };
+            self.want(":=")?;
+            let mut e = self.expr()?;
+            if let Some(t) = ty {
+                self.prog.global_types.insert(g, t.clone());
+                e = E::Typed(Box::new(e), t);
+            }
             self.end()?;
             return one(S::Derive(g, Rc::new(e)));
         }
@@ -750,7 +903,11 @@ impl Parser<'_> {
                 self.i += 1;
                 names.push(self.ident()?)
             }
-            let e = if self.op("=") { self.expr()? } else { E::Lit(V::Nil) };
+            let ty = if names.len() == 1 && self.op(":") { Some(self.annotation()?) } else { None };
+            let mut e = if self.op("=") { self.expr()? } else { E::Lit(V::Nil) };
+            if let Some(t) = &ty {
+                e = E::Typed(Box::new(e), t.clone())
+            }
             let top = self.frames.len() == 1 && self.frames[0].scopes.len() == 1;
             let class = self.frames.last().unwrap().class.clone().filter(|_| {
                 let f = self.frames.last().unwrap();
@@ -761,6 +918,9 @@ impl Parser<'_> {
                 v.push(St { line, s: S::Assign(E::Field(k), None, e) })
             } else if top && names.len() == 1 {
                 let g = self.global(&names[0], false);
+                if let Some(t) = ty {
+                    self.prog.global_types.insert(g, t);
+                }
                 v.push(St { line, s: S::Assign(E::Global(g), None, e) })
             } else {
                 let slots: Vec<usize> = names.iter().map(|n| self.frames.last_mut().unwrap().add(n)).collect();

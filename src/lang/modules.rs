@@ -214,5 +214,6 @@ pub fn link(name: &str, src: &str, load: &dyn Fn(&str) -> Option<String>) -> Res
         }
     }
     prog.embedded = std::mem::take(&mut l.sources.embedded);
+    super::glsl_types::expand(&mut prog)?;
     Ok((prog, l.sources))
 }

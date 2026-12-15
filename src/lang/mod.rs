@@ -1,8 +1,10 @@
 //! The wgpudl language: indentation-structured source -> tokens -> slot-resolved AST.
 pub mod ast;
+pub mod glsl_types;
 pub mod lex;
 pub mod modules;
 pub mod parse;
+mod types;
 
 /// A diagnostic pointing at a source line (1-based; 0 = unknown).
 #[derive(Debug, Clone)]

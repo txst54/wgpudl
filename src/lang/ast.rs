@@ -4,9 +4,17 @@ use std::rc::Rc;
 
 pub type Name = Rc<str>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Type {
+    Named(Name),
+    Array(Box<Type>, Option<usize>),
+    Record(Name, Vec<(Name, Type)>),
+}
+
 #[derive(Debug, Clone)]
 pub enum E {
     Lit(V),
+    Typed(Box<E>, Type),
     Fmt(Vec<(String, Option<(E, Option<usize>)>)>),
     Local(usize),
     Global(usize),
@@ -129,6 +137,8 @@ pub struct DrawSt {
 #[derive(Debug)]
 pub struct FnDef {
     pub name: Name,
+    pub param_types: Vec<Option<Type>>,
+    pub return_type: Option<Type>,
     pub params: Vec<(Name, Option<E>)>,
     pub slots: usize,
     /// (slot in the enclosing frame, slot in ours)
@@ -165,6 +175,8 @@ pub struct Param {
 
 #[derive(Debug, Default)]
 pub struct Program {
+    pub types: std::collections::HashMap<String, Type>,
+    pub global_types: std::collections::HashMap<usize, Type>,
     pub globals: Vec<Name>,
     pub main: Option<Rc<FnDef>>,
     pub fns: Vec<(usize, Rc<FnDef>)>,

@@ -117,6 +117,21 @@ impl Vm {
             Place::Field(k) => self.eval(&E::Field(*k), fp),
             Place::Previous => self.err("previous requires a sampled pass"),
             Place::Var(n) => Ok(self.var(n)),
+            Place::Column(p, n) => {
+                let V::List(rows) = self.stage_capture(p, fp, stages)? else {
+                    return self.err("expected a list of records");
+                };
+                let mut values = vec![];
+                for row in rows.data.borrow().iter() {
+                    let V::Map(m) = row else { return self.err("expected a list of records") };
+                    let v = m.get_str(n).ok_or_else(|| Error::new(0, format!("missing record field `{n}`")))?;
+                    values.push(match v {
+                        V::Bool(b) => V::Num(b as u8 as f64),
+                        _ => v,
+                    });
+                }
+                Ok(V::list(values))
+            }
             Place::Member(p, n) => {
                 let o = self.stage_capture(p, fp, stages)?;
                 self.member(&o, n, crate::lang::parse::swizzle(n))

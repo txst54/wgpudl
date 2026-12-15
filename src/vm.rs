@@ -253,7 +253,11 @@ impl Vm {
         };
         self.stack.truncate(fp);
         self.depth = self.depth.saturating_sub(1);
-        r
+        let value = r?;
+        if let Some(t) = &f.return_type {
+            t.check(&value, &f.name).map_err(|e| at(e, f.body.last().map_or(0, |s| s.line)))?;
+        }
+        Ok(value)
     }
 
     fn block(&mut self, b: &[St], fp: usize) -> R<Flow> {
@@ -615,6 +619,11 @@ impl Vm {
 
     pub fn eval(&mut self, e: &E, fp: usize) -> R<V> {
         Ok(match e {
+            E::Typed(e, t) => {
+                let v = self.eval(e, fp)?;
+                t.check(&v, "initializer")?;
+                v
+            }
             E::Lit(v) => v.clone(),
             E::Local(k) => self.stack[fp + k].clone(),
             E::Global(g) => {
@@ -961,6 +970,15 @@ impl Vm {
         }
         for (c, v) in d.captures.iter().zip(caught) {
             self.stack[nf + c.1] = v.clone()
+        }
+        for (i, t) in d.param_types.iter().enumerate() {
+            if let Some(t) = t {
+                if let Err(mut e) = t.check(&self.stack[nf + i], &d.params[i].0) {
+                    self.stack.truncate(nf);
+                    e.msg = format!("in `{}`, {}", d.name, e.msg);
+                    return Err(e);
+                }
+            }
         }
         if !d.memo {
             return self.exec_fn(d, nf);

@@ -1,6 +1,6 @@
 // Dual quaternion skinning for a rig with up to four influences per vertex.
-fn rotateBy(q, p) = p + 2 * cross(cross(p, q.xyz) - q.w * p, q.xyz)
-fn skin(rigged, offset = (0, 0, 0))
+fn rotateBy(q: vec4, p: vec3) -> vec3 = p + 2 * cross(cross(p, q.xyz) - q.w * p, q.xyz)
+fn skin(rigged: Rig, offset: vec3 = (0, 0, 0)) -> Mesh
   let m = rigged.mesh, joints = rigged.position, rotations = rigged.rotation
   let bind = fill(m.count, vec3(0)), points = fill(m.count, vec3(0)), normals = fill(m.count, vec3(0))
   gpu for i in m.count
