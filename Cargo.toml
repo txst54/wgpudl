@@ -1,0 +1,44 @@
+[package]
+name = "wgpudl"
+version = "0.1.0"
+edition = "2021"
+description = "A tiny language for GPU sketches: point at shaders, write maths, get pixels."
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "wgpudl"
+required-features = ["cli"]
+
+[features]
+default = ["compiler"]
+compiler = []
+cli = ["dep:pollster", "dep:png", "wgpu/vulkan", "wgpu/metal", "wgpu/dx12"] # native headless runner
+
+[dependencies]
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "webgpu"] }
+naga = { version = "31", features = ["glsl-in", "wgsl-in", "wgsl-out"] }
+bytemuck = { version = "1", features = ["derive"] }
+roxmltree = "0.21"
+serde_json = "1"
+pollster = { version = "0.4", optional = true }
+png = { version = "0.18", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "CanvasRenderingContext2d", "CssStyleDeclaration", "Event", "EventTarget", "MouseEvent", "WheelEvent", "KeyboardEvent", "Performance", "Response", "Request", "RequestInit", "console", "HtmlInputElement", "Node", "DomRect", "ImageBitmap", "Blob", "ImageData", "HtmlSelectElement", "HtmlOptionElement"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O3", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals", "--enable-reference-types", "--enable-simd"]

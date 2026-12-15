@@ -1,0 +1,21 @@
+{
+ "m1-frame1": "FPS: --\nFrame Time: --ms\nSamples: --\nMode: --",
+ "m1-frame5": "FPS: --\nFrame Time: --ms\nSamples: --\nMode: --",
+ "m1-drag": "FPS: --\nFrame Time: --ms\nSamples: --\nMode: --",
+ "m1-walk": "FPS: --\nFrame Time: --ms\nSamples: --\nMode: --",
+ "m2-frame1": "FPS: 60.0\nFrame Time: 256.00ms\nSamples: 0\nMode: RIS",
+ "m2-frame5": "FPS: 60.0\nFrame Time: 256.00ms\nSamples: 0\nMode: RIS",
+ "m3-frame1": "FPS: 60.0\nFrame Time: 336.00ms\nSamples: 0\nMode: ReSTIR DI [Spatial Pass]",
+ "m3-frame5": "FPS: 60.0\nFrame Time: 336.00ms\nSamples: 0\nMode: ReSTIR DI [Spatial Pass]",
+ "m4-frame1": "FPS: 60.0\nFrame Time: 416.00ms\nSamples: 0\nMode: ReSTIR DI",
+ "m4-frame5": "FPS: 60.0\nFrame Time: 416.00ms\nSamples: 0\nMode: ReSTIR DI",
+ "m4-drag": "FPS: 62.5\nFrame Time: 512.00ms\nSamples: 0\nMode: ReSTIR DI",
+ "m4-walk": "FPS: 62.5\nFrame Time: 512.00ms\nSamples: 0\nMode: ReSTIR DI",
+ "m5-frame1": "FPS: 62.5\nFrame Time: 160.00ms\nSamples: 0\nMode: ReSTIR GI",
+ "m5-frame5": "FPS: 62.5\nFrame Time: 160.00ms\nSamples: 0\nMode: ReSTIR GI",
+ "m5-drag": "FPS: 62.5\nFrame Time: 160.00ms\nSamples: 0\nMode: ReSTIR GI",
+ "m5-walk": "FPS: 62.5\nFrame Time: 160.00ms\nSamples: 0\nMode: ReSTIR GI",
+ "m1-again": "FPS: 62.5\nFrame Time: 416.00ms\nSamples: 0\nMode: MIS",
+ "m1-strafe": "FPS: 62.5\nFrame Time: 512.00ms\nSamples: 0\nMode: MIS",
+ "reset": "FPS: 62.5\nFrame Time: 512.00ms\nSamples: 0\nMode: MIS"
+}

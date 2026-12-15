@@ -1,0 +1,135 @@
+//! Ordinary script functions as vertex transforms, fragment shaders and sampled passes.
+use super::*;
+
+pub struct Render {
+    pub wgsl: String,
+    pub inputs: Vec<Input>,
+    pub textures: Vec<Place>,
+}
+
+pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], camera: bool, get: Get) -> R<Render> {
+    let mut g = generator(get, HashSet::new());
+    g.textures = Some(vec![]);
+    let (vertex, fragment) = match stages {
+        [f] => (None, f),
+        [v, f] => (Some(v), f),
+        _ => return err("draw with one color function or a vertex function and a color function"),
+    };
+    let attr = |name: &str| {
+        attrs
+            .iter()
+            .position(|(n, _)| *n == crate::canonical(name))
+            .ok_or_else(|| Error::new(0, format!("mesh has no attribute `{name}`")))
+    };
+    let pos = attr("pos")?;
+    let mut needed = BTreeSet::from([pos]);
+    let mut vary = BTreeSet::new();
+    for f in stages {
+        for (n, _) in &f.params {
+            let i = attr(n)?;
+            needed.insert(i);
+            if Rc::ptr_eq(f, fragment) {
+                vary.insert(i);
+            }
+        }
+    }
+    for _ in 0..40 {
+        g.changed = false;
+        g.tmp = 0;
+        g.known.clear();
+        g.fns.iter_mut().for_each(|f| *f = None);
+        let point = if let Some(v) = vertex {
+            let args = v
+                .params
+                .iter()
+                .map(|(n, _)| {
+                    let i = attr(n)?;
+                    Ok(x(format!("a_{}", attrs[i].0), attrs[i].1))
+                })
+                .collect::<R<Vec<_>>>()?;
+            g.invoke(v, args)?
+        } else {
+            x("a_pos", attrs[pos].1)
+        };
+        let projected = camera && point.t == T::V(3);
+        let clip = match point.t {
+            T::V(2) => "vec4f(point,0.0,1.0)",
+            T::V(3) if projected => "U.viewProj * vec4f(point,1.0)",
+            T::V(3) => "vec4f(point,1.0)",
+            T::V(4) => "point",
+            _ => return err("vertex functions return a vec2, vec3 or clip-space vec4"),
+        };
+        let args = fragment
+            .params
+            .iter()
+            .map(|(n, _)| {
+                let i = attr(n)?;
+                Ok(x(format!("v.p{i}"), attrs[i].1))
+            })
+            .collect::<R<Vec<_>>>()?;
+        let color = g.invoke(fragment, args)?;
+        let rgba = match color.t {
+            T::V(4) => color.s,
+            T::V(3) => format!("vec4f({},1.0)", color.s),
+            T::F | T::I => format!("vec4f(vec3f({}),1.0)", color.to(T::F)?),
+            _ => return err("color functions return a number, RGB or RGBA"),
+        };
+        if g.changed {
+            continue;
+        }
+        if !g.nears.is_empty() || !g.ragged.is_empty() {
+            return err("neighbor queries require gpu for");
+        }
+        let mut src = String::from(HELP);
+        let mut fields = String::new();
+        if projected {
+            fields += "viewProj: mat4x4f, ";
+        }
+        let mut binding = 0;
+        for (i, input) in g.inputs.iter().enumerate() {
+            if input.written() {
+                return err("render functions cannot modify lists; use gpu for before drawing");
+            }
+            match input.ty {
+                T::L(_) => {
+                    src +=
+                        &format!("@group(0) @binding({binding}) var<storage,read> L{i}:array<{}>;\n", wgsl(input.ty));
+                    binding += 1;
+                }
+                t => fields += &format!("u{i}: {}, ", wgsl(if t == T::B { T::F } else { t })),
+            }
+        }
+        if !fields.is_empty() {
+            src +=
+                &format!("struct Uniforms {{ {fields} }}\n@group(0) @binding({binding}) var<uniform> U: Uniforms;\n");
+            binding += 1;
+        }
+        let textures = g.textures.take().unwrap();
+        for i in 0..textures.len() {
+            src+=&format!("@group(0) @binding({binding}) var img{i}:texture_2d<f32>;\n@group(0) @binding({}) var img{i}_smp:sampler;\n",binding+1);
+            binding += 2;
+        }
+        for f in g.fns.iter().flatten() {
+            src += f
+        }
+        let params = needed
+            .iter()
+            .enumerate()
+            .map(|(j, &i)| format!("@location({j}) a_{}: {}", attrs[i].0, wgsl(attrs[i].1)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        src += "struct Raster { @builtin(position) clip: vec4f, ";
+        let mut assignments = String::new();
+        for (j, &i) in vary.iter().enumerate() {
+            src += &format!("@location({j}) p{i}: {}, ", wgsl(attrs[i].1));
+            if attrs[i].0 == "uv" && attrs[pos].1 == T::V(2) {
+                assignments += &format!("out.p{i}=vec2f(a_uv.x,1.0-a_uv.y);\n");
+            } else {
+                assignments += &format!("out.p{i}=a_{};\n", attrs[i].0);
+            }
+        }
+        src+=&format!("}}\n@vertex fn vs({params})->Raster {{ var out:Raster; let point={}; out.clip={clip}; {assignments}return out; }}\n@fragment fn fs(v:Raster)->@location(0) vec4f {{return {rgba};}}\n",point.s);
+        return Ok(Render { wgsl: src, inputs: g.inputs, textures });
+    }
+    err("could not infer render function types")
+}

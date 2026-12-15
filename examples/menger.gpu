@@ -1,0 +1,46 @@
+// Menger sponge. 1-4: level, WASD and arrows: move, drag: look, right-drag: spin.
+canvas(800, 600, clear: #005f5f, title: "WebGL - Menger")
+let cam = camera(eye: (0, 0, -6)), lightPosition = (-10, 10, -10, 1)
+let level = 1, world = mat4(), spin = [0, 0]
+
+// the 20 sub-cubes that survive, as offsets from the centre
+let solid = [(x, y, z) for x in -1..=1 for y in -1..=1 for z in -1..=1 if abs(x) + abs(y) + abs(z) > 1]
+let sides = [(0, 0, -1), (0, 0, 1), (0, -1, 0), (0, 1, 0), (-1, 0, 0), (1, 0, 0)]
+
+// `hidden` faces touch a neighbour and are never drawn
+fn sponge(center, size, level, hidden = [])
+  if level == 1: return box(center, size, skip: hidden)
+  return merge([sponge(center + o * size / 3, size / 3, level - 1, [s for s in sides if o + s in solid]) for o in solid])
+
+cube := sponge((0, 0, 0), 1, level)
+let ground = plane((0, -2, 0), 10000)
+
+fn turn()
+  world *= euler(-spin[0], -spin[1])
+
+// keep spinning after release, slowing down until still
+fn coast()
+  if mouse.down or max(abs(spin)) <= .01: return false
+  spin -= sign(spin) * .002
+  spin = spin * (abs(spin) >= .01)
+  turn()
+
+on drag left: cam.rotate(-cam.right * sign(mouse.dy) - cam.up * sign(mouse.dx), .05)
+on drag right: spin = list(sign(mouse.pos - mouse.start)) * .1; turn()
+on release right: repeat(.01, coast)
+on key "1", "2", "3", "4": level = num(key)
+on key "w": cam.dolly(-.1)
+on key "s": cam.dolly(.1)
+on key "a": cam.pan(-cam.right, .1)
+on key "d": cam.pan(cam.right, .1)
+on key "up": cam.pan(cam.up, .1)
+on key "down": cam.pan(cam.up, -.1)
+on key "left": cam.rotate(cam.back, .1)
+on key "right": cam.rotate(cam.back, -.1)
+
+fn turnPoint(pos) = world * pos
+fn diffuse(pos, normal) = abs(dot(normalize(lightPosition.xyz - pos), normal))
+fn shade(pos, normal) = abs(normal.xyz) * diffuse(pos, normal.xyz)
+fn checker(pos) = (floor(pos.x / 5) + floor(pos.z / 5)) % 2 * diffuse(pos, (0, 1, 0)) / sqrt(2)
+draw cube with turnPoint, shade
+draw ground with checker

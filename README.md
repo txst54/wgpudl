@@ -2,4 +2,91 @@
 
 # wgpudl
 
-Created in [T3 Code](https://t3.codes).
+Write setup, math, GPU loops, and rendering in the same script. A function call shares math. Sampling a function creates a render pass. The compiler infers types, vertex layouts, uniforms, interpolated values and intermediate textures.
+
+```text
+param speed = 2 in -5..5
+fn rings(uv) = .5 + .5 * cos(28 * length(uv - .5) - speed * time)
+fn paint(uv) = (.12, sample(rings, uv).r, .85)
+draw screen with paint
+```
+
+Here the slider and clock go straight into the first pass. The second reads its result. Replace `sample(rings, uv).r` with `rings(uv)` to compute the same expression inside one pass.
+
+## Try it
+
+In an application Git repository, add the runtime once.
+
+```sh
+git submodule add -b prototype https://github.com/txst54/wgpudl.git wgpudl
+```
+
+If you cloned an app that already includes the submodule, run `git submodule update --init --recursive` instead. The browser loads the prebuilt files in `wgpudl/dist/`.
+
+Create **index.html**.
+
+```html
+<!doctype html>
+<script type="module" src="wgpudl/dist/wgpudl.js"></script>
+<gpu-app src="app.gpu"></gpu-app>
+```
+
+Save the four-line script above as **app.gpu**.
+
+Run `python3 -m http.server 8000` from the app directory. Open [localhost:8000](http://localhost:8000) in a WebGPU browser. Change **speed** to reverse or pause the rings. Edit the script and reload. No per-app build step is needed. Deployment needs HTTPS or localhost and a server that serves WebAssembly as `application/wasm`.
+
+## One function can run in multiple places
+
+[Waves](examples/waves.gpu) uses `wave` in the vertex and fragment stages. Run it by serving this repository and opening [/examples/](http://localhost:8000/examples/). [Rings](examples/rings.gpu) samples a shared pass twice. [Menger](examples/menger.gpu) includes the geometry, shading and controls in one file.
+
+```text
+let cam = camera(eye: (2, 2, 3)), sheet = grid(96, size: 4)
+fn wave(p) = .22 * sin(6 * length(p.xz) - time * 3)
+fn bend(pos) = pos + (0, wave(pos), 0)
+fn paint(pos) = mix((.04,.15,.42), (.13,.92,.77), .5 + wave(pos))
+draw sheet with bend, paint, cull: false
+```
+
+## Where the work happens
+
+- **Script** — The Rust interpreter runs setup once, handles events, and evaluates per-frame code. Lists, vector math, functions and classes share one environment. The browser downloads the runtime as Wasm. Editing a script requires no Rust rebuild.
+- **GPU** — WGSL runs through wgpu. A GLSL ES front end translates legacy shaders to WGSL through Naga. `dispatch` runs explicit compute shaders. `passes` connects fullscreen stages by name and allocates history textures for feedback.
+- **Tradeoff** — Names and data shape carry meaning. Renaming a uniform can change which value it receives. Use explicit arguments where names would be ambiguous. Shader translation covers a subset of GLSL ES. The browser requires WebGPU. WebGL output remains future work.
+
+See the [language reference](LANGUAGE.md) for rendering, computation, controls, and embedding from JavaScript or Rust/Wasm.
+
+## Work on the runtime
+
+Use a recent stable Rust toolchain with rustup and wasm-pack. From the wgpudl checkout, run
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-pack --locked
+cargo test
+./build.sh fast
+```
+
+Use `./build.sh` for an optimized distribution. Change the browser host in [web/wgpudl.js](web/wgpudl.js) and rebuild to refresh its copy in `dist/`.
+
+The [pixel comparison harness](tests/parity/README.md) replays fixed clocks and input in Chromium against five reference apps. It reports pixel differences and records HUD text separately. Passing a tolerance check can still leave visible errors on thin geometry. Inspect the difference images and exact pixel counts when checking a port.
+
+## Capture a frame without a browser
+
+The optional native runner uses wgpu, including Vulkan on Linux. With a compatible adapter, run
+
+```sh
+cargo test --features cli
+cargo run --features cli -- path/to/app.gpu frame.png 5
+```
+
+This writes the fifth frame at a fixed 16 ms timestep. The runner loads local shaders and data files. It captures the GPU image only and omits browser input, timers, decoded image assets, and HTML overlays.
+
+## Example branches
+
+Each app has a single script and a three-line HTML entry point. Clone the `wgpudl` branch with `--recurse-submodules` to include its pinned runtime.
+
+- [Menger](https://github.com/txst54/cs354h-menger/tree/wgpudl) builds geometry recursively and regenerates it when the level changes.
+- [Skinning](https://github.com/txst54/cs354h-skinning/tree/wgpudl) poses a rig and draws thumbnails into separate targets.
+- [Minecraft](https://github.com/txst54/cs354h-minecraft/tree/wgpudl) generates terrain chunks and instances cubes.
+- [Path tracer](https://github.com/txst54/webgl-pathtracer/tree/wgpudl) switches among five pass chains with automatic history textures.
+- [Cloth](https://github.com/txst54/wasm-cloth-sim/tree/wgpudl) uses `gpu for` to compile constraints, neighborhood queries and normal accumulation to WGSL.
