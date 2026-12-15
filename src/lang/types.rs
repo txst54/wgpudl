@@ -73,7 +73,21 @@ impl Type {
                 }
                 match (&**elem, &*data) {
                     (Self::Named(t), Items::Nums(vals)) => {
-                        matches!(&**t, "float" | "double") || vals.iter().all(|x| number(t, *x))
+                        if matches!(&**t, "float" | "double") {
+                            return true;
+                        }
+                        if !matches!(&**t, "int" | "uint") {
+                            return false;
+                        }
+                        let stamp = Some((l.version.get(), &**t == "uint"));
+                        if l.integer_check.get() == stamp {
+                            return true;
+                        }
+                        if !vals.iter().all(|x| number(t, *x)) {
+                            return false;
+                        }
+                        l.integer_check.set(stamp);
+                        true
                     }
                     (Self::Named(t), Items::Vecs(d, _)) if t.starts_with("vec") => t.as_bytes()[3] == b'0' + d,
                     (_, Items::Any(items)) => items.iter().all(|x| elem.accepts(x)),

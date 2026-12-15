@@ -37,16 +37,16 @@ For example, **water/main.gpu** can use the script language.
 
 ```text
 let tint = (.1, .45, .9)
-fn paint(uv) = tint * (.7 + .3 * cos(30 * uv.y - time))
+fn paint(uv: vec2) -> vec3 = tint * (.7 + .3 * cos(30 * uv.y - time))
 ```
 
 **land/main.gpu** can embed a fallback shader with the same name. The runtime detects literal GLSL shaders before the first draw and selects bottom-left raster coordinates for the canvas. Set `origin: "bottom-left"` explicitly to keep that convention even when porting the last GLSL shader to script. See the [runnable example](examples/modules/main.gpu).
 
 ```text
-let tint = (.1, .6, .25)
+let tint: vec3 = (.1, .6, .25)
 shader paint = """
 #fragment
-uniform vec3 tint;
+#uniform tint
 void main() { gl_FragColor = vec4(tint, 1.0); }
 """
 ```
@@ -54,6 +54,45 @@ void main() { gl_FragColor = vec4(tint, 1.0); }
 Alternatively write `shader paint = "paint.frag"` in each module. Each path is relative to that module. Use an explicit extension. Includes first look beside their containing shader, then in the entry script's `shaders/` directory and finally beside the entry script. A helper declared as `shader colors = """…"""` in a GLSL module can be included as `#include "colors.glsl"` in another embedded block in that namespace.
 
 The browser host and native runner both load modules. From Rust, call `lang::modules::link(name, source, &load)`, where `load` receives a normalized path relative to the entry directory and returns `Option<String>`. It returns the parsed program and a source map. Use `sources.render(error)` to report runtime errors at the original file and line.
+
+## Types
+
+Put types on the function boundary. Leave intermediate expressions, loop variables and lambda parameters inferred. A type alias gives a familiar name to an existing type. A struct declares the fields once and supplies a constructor.
+
+```text
+type Color = vec3
+struct Light
+  tint: Color
+  power: float
+
+fn radiance(light: Light) -> Color = light.tint * light.power
+let lights: Light[] = [Light((1, .5, .2), .7), Light((.1, .3, 1), .4)]
+let first: Color = radiance(lights[0])
+
+fn paint(uv: vec2) -> Color
+  let total = vec3(0)
+  for light in lights
+    total += radiance(light)
+  return total * uv.y
+draw screen with paint
+```
+
+Here `radiance` runs on the CPU during setup and on the GPU in `paint`. The compiler captures the fields of `lights` as read-only arrays. For simulation outputs, write into separate numeric or vector arrays in a `gpu for` loop. Captured record columns are packed on demand, so use packed arrays directly for large, frequently changing datasets.
+
+| Syntax | Meaning |
+| --- | --- |
+| `fn move(delta: vec3, speed: float = 1) -> void` | A typed argument, a default and no return value. |
+| `let colors: Color[] = []` | A list with a checked element type. |
+| `let weights: float[2] = [.25, .75]` | Exactly two elements. Append another `[]` for a list of pairs. |
+| `param gain: float = 1 in 0..2` | A typed control. |
+| `energy: float := gain * gain` | A typed derived value. |
+| `let sun: sky.Light = sky.Light((1, 1, 1), 1)` | Use a type from an aliased module. |
+
+Type names can refer to later declarations. The linker rejects recursive records and aliases, unknown types and duplicate fields. CPU checks happen as code executes, including arguments, defaults, returns, initializers and writes. Record checks use fields and their types. Classes use their qualified class name. Unannotated functions still work and GPU helpers specialize for their arguments. Shader checks happen when the renderer or compute kernel is compiled.
+
+CPU scalars use `float`, `double`, `int`, `uint`, `bool` and `string`. Integer annotations check whole values in the corresponding 32-bit range. CPU math also supports `vec2` through `vec4`, integer-valued `ivecN` and `uvecN`, `quat`, `mat3` and `mat4`. Host values include `Camera`, `Rig`, `Mesh`, `Target`, `Texture`, `Buffer` and `Passes`.
+
+The script GPU compiler accepts `float`, `int`, `bool`, `vec2` through `vec4`, `mat3`, `mat4`, records and fixed-size local arrays. Captured CPU numbers arrive as 32-bit floats. Use `float` for scalar fields in uploaded records. Use `int` for local integer computations. Unsupported GPU annotations produce a diagnostic. Embedded GLSL has its own [type and channel support](#sharing-per-pixel-records-between-glsl-passes).
 
 ## Values and control flow
 
@@ -64,7 +103,7 @@ let first = points[0], last = points[-1], head = points[0..3]
 let visible = [p for p in points if p.x >= 0]
 let label = "radius {radius:.2}" if visible.len > 0 else "empty"
 
-fn move(delta, speed = 1)
+fn move(delta: vec3, speed: float = 1) -> void
   for i, p in points
     points[i] = p + delta * speed
 ```
@@ -75,7 +114,7 @@ Indent blocks or write a short body after `:`. Use `//` for comments. Blocks sup
 | --- | --- |
 | `let x = expr` | Evaluate once when reached. Update with `x = expr` or `x += delta`. |
 | `shape := sphere(center, radius)` | Top-level derived value. Evaluate on demand and reuse while tracked dependencies are unchanged. Volatile inputs such as time can force recomputation. |
-| `memo fn height(x, z): return sin(x) * cos(z)` | Cache results by arguments. Pass all changing inputs as arguments and avoid side effects. |
+| `memo fn height(x: float, z: float) -> float: return sin(x) * cos(z)` | Cache results by arguments. Pass all changing inputs as arguments and avoid side effects. |
 | `points.map(p -> p.y)` | A lambda closes over surrounding locals. Use `(p, i) -> ...` to receive the index too. |
 | `nil`, `true`, `false` | Absence and Boolean values. |
 | `(x, y, z)`, `vec3(0)`, `v.xy` | Vector literal, scalar broadcast and component selection. |
@@ -88,10 +127,10 @@ CPU numbers use 64-bit floats. Vectors and matrices store 32-bit components. Sca
 Constructor parameters and class-level `let` declarations become fields. Methods refer to them by name.
 
 ```text
-class Spinner(speed = 1)
-  let angle = 0
-  fn update(seconds): angle += speed * seconds
-  fn transform(): return rotate(angle, (0, 1, 0))
+class Spinner(speed: float = 1)
+  let angle: float = 0
+  fn update(seconds: float) -> void: angle += speed * seconds
+  fn transform() -> mat4: return rotate(angle, (0, 1, 0))
 
 let spin = Spinner(speed: 2)
 on frame: spin.update(dt)
@@ -100,7 +139,7 @@ on frame: spin.update(dt)
 ## Controls and input
 
 ```text
-param speed = 1 in 0..4 "Orbit speed"
+param speed: float = 1 in 0..4 "Orbit speed"
 param paused = false
 param mode = "solid" in ["solid", "lines"]
 on change mode: print(mode)
@@ -137,8 +176,8 @@ draw tile with "tile", aOffset: offsets
 
 ```text
 let cam = camera(eye: (2, 2, 4)), cube = box()
-fn wobble(pos) = pos + (0, .2 * sin(time + pos.x), 0)
-fn paint(normal) = abs(normal.xyz)
+fn wobble(pos: vec3) -> vec3 = pos + (0, .2 * sin(time + pos.x), 0)
+fn paint(normal: vec4) -> vec3 = abs(normal.xyz)
 draw cube with wobble, paint
 ```
 
@@ -156,9 +195,9 @@ For a named color function, a parameter can also name a function in its own modu
 
 ```text
 let cam = camera(), light = (-1, 2, 3)
-fn place(pos, offset) = pos + offset
-fn lightDir(pos, offset) = light - place(pos, offset)
-fn shade(normal, lightDir, tint) = tint * abs(dot(normal.xyz, normalize(lightDir)))
+fn place(pos: vec3, offset: vec3) -> vec3 = pos + offset
+fn lightDir(pos: vec3, offset: vec3) -> vec3 = light - place(pos, offset)
+fn shade(normal: vec4, lightDir: vec3, tint: vec3) -> vec3 = tint * abs(dot(normal.xyz, normalize(lightDir)))
 draw box() with place, shade, offset: [(-1,0,0),(1,0,0)], tint: (.2,.6,.9)
 ```
 
@@ -166,11 +205,14 @@ Here the offset list supplies two instances and tint is constant. For a depth pa
 
 ### Records and frame history
 
-Use ordinary record literals to return several values from a helper. The compiler generates WGSL structs for GPU locals, parameters and function results. Field names must be constant and unique. A GPU record's field order and types determine its layout. Record fields can contain other records. A script color stage still returns a scalar, RGB or RGBA.
+Use a struct constructor or a record literal to return several values from a helper. The compiler generates WGSL structs for GPU locals, parameters and function results. Field names must be constant and unique. A GPU record's field order and types determine its layout. Record fields can contain other records. A script color stage still returns a scalar, RGB or RGBA.
 
 ```text
-fn brush(uv) = {color: (.2, .7, 1), weight: max(0, 1 - 30 * length(uv - .5))}
-fn accumulate(uv)
+struct Brush
+  color: vec3
+  weight: float
+fn brush(uv: vec2) -> Brush = Brush((.2, .7, 1), max(0, 1 - 30 * length(uv - .5)))
+fn accumulate(uv: vec2) -> vec3
   let b = brush(uv)
   return previous(uv).rgb * .96 + b.color * b.weight
 draw screen with uv -> sample(accumulate, uv).rgb
@@ -222,14 +264,19 @@ If both shaders sample `history`, the first reads its previous result and the se
 Use the same `shader` declaration for several passes. The suffix in `"effect:step"` selects a no-argument function in its fragment stage. Only functions reachable from that entry need bindings.
 
 ```text
+type Color = vec3
+struct Pixel
+  color: Color, age: float
+let tint: Color = (.8, .5, .2)
+
 shader effect = """
 #fragment
 uniform vec2 resolution;
-struct Pixel { vec3 color; float age; };
+#uniform tint
 #channel Pixel history
 void step() {
     Pixel last = history(gl_FragCoord.xy / resolution);
-    put_history(Pixel(vec3(.8,.5,.2), last.age + 1.));
+    put_history(Pixel(tint, last.age + 1.));
 }
 void display() {
     Pixel p = history(gl_FragCoord.xy / resolution);
@@ -240,6 +287,8 @@ let fade = passes "effect:step" -> "effect:display"
 run fade
 ```
 
+Embedded GLSL can use the script's types directly. `#uniform tint` generates the declaration from the typed global in the shader's module. Separate several names with commas. `#channel Pixel history` imports the script struct automatically. To use the struct without a channel, write `#type Pixel` before its first use. Each stage receives one copy even if several helpers use it. Nested records and fixed-length arrays can be struct fields. Uniforms require scalar, vector or matrix values or fixed-length arrays of them.
+
 `#channel Type name` generates a reader `name(uv)` and a writer `put_name(value)`. The compiler packs the value into as many RGBA32F attachments as needed, four components per attachment. The example reads the previous frame in `step` and this frame's result in `display`. History starts at zero. Use `float`, `vec2`, `vec3`, `vec4` or a previously declared flat struct with those field types. Passes must agree on the fields and their order. The adapter must support the total number and size of the attachments.
 
 For ray intersections, `let scene = bvh(points)` creates a tree from consecutive triples of vertices. A GLSL fragment stage can declare `#bvh scene` and call `float t = scene(origin, ray, maxDistance, normal)` with a local `vec3 normal`. The function returns the nearest triangle distance along the ray and writes the face normal, or returns `maxDistance` on a miss. The compiler connects the tree's fields and generates the traversal code from [std/bvh.glsl](std/bvh.glsl).
@@ -248,7 +297,7 @@ For ray intersections, `let scene = bvh(points)` creates a tree from consecutive
 
 ```text
 let values = fill(1000)
-fn check(a): print(a[0])
+fn check(a: float[]) -> void: print(a[0])
 on frame
   dispatch "advance" over values
   read(values, check)

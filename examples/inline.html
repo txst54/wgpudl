@@ -2,8 +2,8 @@
 <script type="module" src="../dist/wgpudl.js"></script>
 <gpu-app><script type="text/gpu">
 canvas(640, 360)
-param speed = 2 in -5..5
-fn rings(uv) = .5 + .5 * cos(28 * length(uv - .5) - speed * time)
-fn paint(uv) = (.12, sample(rings, uv).r, .85)
+param speed: float = 2 in -5..5
+fn rings(uv: vec2) -> float = .5 + .5 * cos(28 * length(uv - .5) - speed * time)
+fn paint(uv: vec2) -> vec3 = (.12, sample(rings, uv).r, .85)
 draw screen with paint
 </script></gpu-app>

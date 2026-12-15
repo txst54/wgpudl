@@ -137,6 +137,7 @@ pub struct DrawSt {
 #[derive(Debug)]
 pub struct FnDef {
     pub name: Name,
+    pub local_types: std::collections::HashMap<usize, Type>,
     pub param_types: Vec<Option<Type>>,
     pub return_type: Option<Type>,
     pub params: Vec<(Name, Option<E>)>,
@@ -151,6 +152,7 @@ pub struct FnDef {
 pub struct Class {
     pub name: Name,
     pub fields: Vec<Name>,
+    pub field_types: Vec<Option<Type>>,
     /// Constructor: parameters are the first fields, then the class body runs.
     pub init: Rc<FnDef>,
     pub methods: std::cell::OnceCell<Vec<Rc<FnDef>>>,

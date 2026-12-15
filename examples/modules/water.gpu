@@ -1,5 +1,5 @@
-param speed = 1.5 in -4..4 "Wave speed"
+param speed: float = 1.5 in -4..4 "Wave speed"
 let tint = (.11, .72, .82)
-fn paint(uv)
+fn paint(uv: vec2) -> vec3
   let ripple = .5 + .5 * cos(32 * uv.y + 3 * sin(8 * uv.x + time) - speed * time)
   return mix((.01, .06, .2), tint, (.25 + .75 * uv.y) * (.5 + .5 * ripple))

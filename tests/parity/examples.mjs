@@ -29,6 +29,26 @@ try {
     console.log(name, image.width, image.height, 'ok')
   }
   fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><script type="module" src="dist/wgpudl.js"></script><gpu-app src="app.gpu"></gpu-app>')
+  // Exercise the same record function on the CPU, then in a fragment shader.
+  fs.writeFileSync(path.join(dir, 'app.gpu'), `canvas(32, 32)
+type Color = vec3
+struct Light
+  tint: Color
+  power: float
+fn radiance(light: Light) -> Color = light.tint * light.power
+let lights: Light[] = [Light((1, 0, 0), .5), Light((0, 1, 0), 1)]
+let first: Color = radiance(lights[0])
+fn paint(uv: vec2) -> Color
+  let total = first
+  for light in lights
+    total += radiance(light)
+  return total
+draw screen with paint
+`)
+  const typed = await runScenario(browser, dir, [['step', 2], ['shot', 'typed']])
+  for (const [msg] of typed.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
+  assert.deepEqual([...PNG.sync.read(typed.shots.typed.png).data.slice(0, 4)], [255, 255, 0, 255])
+  console.log('shared CPU and GPU record math ok')
   fs.writeFileSync(path.join(dir, 'app.gpu'), 'canvas(32, 32)\ndraw screen with "red.frag"\n')
   fs.writeFileSync(path.join(dir, 'red.frag'), 'void main() { gl_FragColor = vec4(1.,0.,0.,1.); }')
   const red = await runScenario(browser, dir, [['step', 1], ['shot', 'red']])
@@ -42,11 +62,11 @@ draw screen with left.paint, viewport: (0, 0, 16, 32)
 draw screen with right.paint, viewport: (16, 0, 16, 32)
 `)
   for (const side of ['left', 'right']) {
-    fs.writeFileSync(path.join(dir, side + '.gpu'), `let tint = ${side === 'left' ? '(1,0,0)' : '(0,1,0)'}
+    fs.writeFileSync(path.join(dir, side + '.gpu'), `let tint: vec3 = ${side === 'left' ? '(1,0,0)' : '(0,1,0)'}
 shader helpers = """vec3 color() { return tint; }"""
 shader paint = """
 #fragment
-uniform vec3 tint;
+#uniform tint
 #include "helpers.glsl"
 void main() { gl_FragColor = vec4(color(), 1.); }
 """

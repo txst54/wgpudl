@@ -2,12 +2,12 @@
 
 # wgpudl
 
-Write setup, math, GPU loops, and rendering in the same script. A function call shares math. Sampling a function creates a render pass. The compiler infers types, vertex layouts, uniforms, interpolated values and intermediate textures.
+Write setup, math, GPU loops, and rendering in the same script. A function call shares math. Sampling a function creates a render pass. Write [types](LANGUAGE.md#types) on function boundaries and infer local values. The compiler derives vertex layouts, uniforms, interpolated values and intermediate textures.
 
 ```text
-param speed = 2 in -5..5
-fn rings(uv) = .5 + .5 * cos(28 * length(uv - .5) - speed * time)
-fn paint(uv) = (.12, sample(rings, uv).r, .85)
+param speed: float = 2 in -5..5
+fn rings(uv: vec2) -> float = .5 + .5 * cos(28 * length(uv - .5) - speed * time)
+fn paint(uv: vec2) -> vec3 = (.12, sample(rings, uv).r, .85)
 draw screen with paint
 ```
 
@@ -53,9 +53,9 @@ Run [this example](examples/modules/main.gpu) at [localhost:8000/examples/module
 
 ```text
 let cam = camera(eye: (2, 2, 3)), sheet = grid(96, size: 4)
-fn wave(p) = .22 * sin(6 * length(p.xz) - time * 3)
-fn bend(pos) = pos + (0, wave(pos), 0)
-fn paint(pos) = mix((.04,.15,.42), (.13,.92,.77), .5 + wave(pos))
+fn wave(p: vec3) -> float = .22 * sin(6 * length(p.xz) - time * 3)
+fn bend(pos: vec3) -> vec3 = pos + (0, wave(pos), 0)
+fn paint(pos: vec3) -> vec3 = mix((.04,.15,.42), (.13,.92,.77), .5 + wave(pos))
 draw sheet with bend, paint, cull: false
 ```
 

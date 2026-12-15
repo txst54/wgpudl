@@ -35,6 +35,7 @@ pub struct Vm {
     versions: Vec<u64>,
     derived: HashMap<usize, Derived>,
     stack: Vec<V>,
+    active: Vec<Rc<FnDef>>,
     this: Vec<Rc<Obj>>,
     /// Dependency recorders for derived values being evaluated; `None` once something volatile was read.
     track: Vec<Option<Vec<(usize, u64)>>>,
@@ -90,6 +91,7 @@ impl Vm {
             versions: vec![0; n],
             derived: HashMap::new(),
             stack: vec![],
+            active: vec![],
             this: vec![],
             track: vec![],
             memo: HashMap::new(),
@@ -180,6 +182,9 @@ impl Vm {
             None if matches!(self.globals[q.global], V::Bool(_)) => V::Bool(x != 0.0),
             None => V::Num(x),
         };
+        if let Some(t) = p.global_types.get(&q.global) {
+            t.check(&v, name).map_err(|e| at(e, q.line))?;
+        }
         self.set_global(name, v);
         self.fire("change", name)?;
         Ok(true)
@@ -187,6 +192,9 @@ impl Vm {
     pub fn set_global(&mut self, name: &str, v: V) -> bool {
         match self.names.get(name) {
             Some(i) => {
+                if self.prog.global_types.get(i).is_some_and(|t| t.check(&v, name).is_err()) {
+                    return false;
+                }
                 self.globals[*i] = v;
                 self.versions[*i] += 1;
                 true
@@ -239,18 +247,20 @@ impl Vm {
 
     // ------------------------------------------------------------ statements
 
-    fn exec_fn(&mut self, f: &FnDef, fp: usize) -> R<V> {
+    fn exec_fn(&mut self, f: &Rc<FnDef>, fp: usize) -> R<V> {
         self.depth += 1;
         if self.depth > 300 {
             self.depth = 0;
             return Err(Error::new(self.line, format!("`{}` recursed more than 300 deep", f.name)));
         }
         self.stack.resize(fp + f.slots, V::Nil);
+        self.active.push(f.clone());
         let r = if let [St { s: S::Return(Some(e)), line }] = &f.body[..] {
             self.eval(e, fp).map_err(|e| at(e, *line))
         } else {
             self.block(&f.body, fp).map(|f| if let Flow::Return(v) = f { v } else { V::Nil })
         };
+        self.active.pop();
         self.stack.truncate(fp);
         self.depth = self.depth.saturating_sub(1);
         let value = r?;
@@ -468,21 +478,32 @@ impl Vm {
                 let mut v = std::mem::take(&mut self.stack[fp + k]);
                 let r = f(self, &mut v);
                 self.stack[fp + k] = v;
-                r
+                r?;
+                if let Some(def) = self.active.last() {
+                    if let Some(t) = def.local_types.get(k).or_else(|| def.param_types.get(*k)?.as_ref()) {
+                        t.check(&self.stack[fp + k], "assignment")?;
+                    }
+                }
+                Ok(())
             }
             E::Global(g) => {
                 let mut v = std::mem::take(&mut self.globals[*g]);
                 let r = f(self, &mut v);
                 self.globals[*g] = v;
                 self.versions[*g] += 1;
-                r
+                r?;
+                if let Some(t) = self.prog.global_types.get(g) {
+                    t.check(&self.globals[*g], &self.prog.globals[*g])?;
+                }
+                Ok(())
             }
             E::Field(k) => {
                 let o = self.this.last().cloned().expect("field outside a method");
                 let mut v = std::mem::take(&mut o.fields.borrow_mut()[*k]);
                 let r = f(self, &mut v);
                 o.fields.borrow_mut()[*k] = v;
-                r
+                r?;
+                o.check_field(*k)
             }
             E::Index(o, i) => {
                 let i = self.eval(i, fp)?;
@@ -516,7 +537,8 @@ impl Vm {
                     let mut v = std::mem::take(&mut x.fields.borrow_mut()[k]);
                     let r = f(vm, &mut v);
                     x.fields.borrow_mut()[k] = v;
-                    r
+                    r?;
+                    x.check_field(k)
                 }
                 V::Vec(..) => {
                     let Some((s, mut v)) = sw.and_then(|s| Some((s, ops::swizzle(c, s.n, s.ix)?))) else {

@@ -43,6 +43,15 @@ pub struct Obj {
     pub fields: RefCell<Vec<V>>,
 }
 
+impl Obj {
+    pub(crate) fn check_field(&self, k: usize) -> R<()> {
+        if let Some(t) = &self.class.field_types[k] {
+            t.check(&self.fields.borrow()[k], &self.class.fields[k])?;
+        }
+        Ok(())
+    }
+}
+
 thread_local!(static IDS: Cell<u64> = const { Cell::new(1) });
 /// A process-unique id; never reused, so GPU caches can key on it.
 pub fn fresh_id() -> u64 {
@@ -58,6 +67,8 @@ pub struct List {
     pub data: RefCell<Items>,
     pub id: u64,
     pub version: Cell<u64>,
+    // Integral range checks on a packed array can be reused until the next mutation.
+    pub(crate) integer_check: Cell<Option<(u64, bool)>>,
     /** Id of the list whose GPU contents this one starts from. */
     pub from: Cell<u64>,
 }
@@ -457,7 +468,13 @@ impl Items {
 
 impl List {
     pub fn new(d: Items) -> List {
-        List { data: RefCell::new(d), id: fresh_id(), version: Cell::new(0), from: Cell::new(0) }
+        List {
+            integer_check: Cell::new(None),
+            data: RefCell::new(d),
+            id: fresh_id(),
+            version: Cell::new(0),
+            from: Cell::new(0),
+        }
     }
     /// Run a mutation and mark GPU copies stale.
     pub fn edit<T>(&self, f: impl FnOnce(&mut Items) -> T) -> T {

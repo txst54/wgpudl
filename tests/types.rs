@@ -66,3 +66,30 @@ fn bad_declarations_and_calls() {
         assert!(err.contains(msg), "{source}: {err}");
     }
 }
+
+#[test]
+fn writes_respect_annotations() {
+    for source in [
+        "let x: int = 1\nx += .5",
+        "let xs: int[] = [1,2]\nxs[0] = .5",
+        "let xs: int[2] = [1,2]\nxs.push(3)",
+        "fn f(x: int) -> void: x = false\nf(1)",
+        "fn f()\n  let x: int = 2\n  x = false\nf()",
+        "class C(x: int)\n  fn bad(): x = false\nlet c=C(1)\nc.bad()",
+        "class C\n  let x: int = 1\nlet c=C()\nc.x = false",
+        "struct Hit\n  x: int\nlet h: Hit = Hit(1)\nh.x = false",
+    ] {
+        let e = run(source).unwrap_err();
+        assert!(e.contains("expected"), "{source}: {e}");
+    }
+}
+
+#[test]
+fn typed_controls_reject_invalid_updates() {
+    let (p, _) = link("controls.gpu", "param n: int = 2 in 0..10", &|_| None).unwrap();
+    let mut vm = Vm::new(p);
+    vm.main().unwrap();
+    assert!(vm.set_param("n", 3.).unwrap());
+    assert!(vm.set_param("n", 3.5).is_err());
+    assert_eq!(vm.params()[0]["value"], 3.);
+}

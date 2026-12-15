@@ -1,29 +1,30 @@
 // Menger sponge. 1-4: level, WASD and arrows: move, drag: look, right-drag: spin.
 canvas(800, 600, clear: #005f5f, origin: "bottom-left", title: "WebGL - Menger")
 let cam = camera(eye: (0, 0, -6)), lightPosition = (-10, 10, -10, 1)
-let level = 1, world = mat4(), spin = [0, 0]
+let level: int = 1, world = mat4(), spin: float[2] = [0, 0]
 
 // the 20 sub-cubes that survive, as offsets from the centre
 let solid = [(x, y, z) for x in -1..=1 for y in -1..=1 for z in -1..=1 if abs(x) + abs(y) + abs(z) > 1]
 let sides = [(0, 0, -1), (0, 0, 1), (0, -1, 0), (0, 1, 0), (-1, 0, 0), (1, 0, 0)]
 
 // `hidden` faces touch a neighbour and are never drawn
-fn sponge(center, size, level, hidden = [])
+fn sponge(center: vec3, size: float, level: int, hidden: vec3[] = []) -> Mesh
   if level == 1: return box(center, size, skip: hidden)
   return merge([sponge(center + o * size / 3, size / 3, level - 1, [s for s in sides if o + s in solid]) for o in solid])
 
 cube := sponge((0, 0, 0), 1, level)
 let ground = plane((0, -2, 0), 10000)
 
-fn turn()
+fn turn() -> void
   world *= euler(-spin[0], -spin[1])
 
 // keep spinning after release, slowing down until still
-fn coast()
+fn coast() -> bool
   if mouse.down or max(abs(spin)) <= .01: return false
   spin -= sign(spin) * .002
   spin = spin * (abs(spin) >= .01)
   turn()
+  return true
 
 on drag left: cam.rotate(-cam.right * sign(mouse.dy) - cam.up * sign(mouse.dx), .05)
 on drag right: spin = list(sign(mouse.pos - mouse.start)) * .1; turn()
@@ -38,18 +39,21 @@ on key "down": cam.pan(cam.up, -.1)
 on key "left": cam.rotate(cam.back, .1)
 on key "right": cam.rotate(cam.back, -.1)
 
+type ClipPoint = vec4
+type Color = vec3
+
 // Match the reference camera's depth convention.
-fn clip(p) = (p.xy, (p.z / p.w * .5 + .5) * p.w, p.w)
-fn turnPoint(pos) = clip(cam.proj * cam.view * world * (pos, 1))
-fn groundPoint(pos) = clip(cam.proj * cam.view * (pos, 1))
+fn clip(p: vec4) -> ClipPoint = (p.xy, (p.z / p.w * .5 + .5) * p.w, p.w)
+fn turnPoint(pos: vec3) -> ClipPoint = clip(cam.proj * cam.view * world * (pos, 1))
+fn groundPoint(pos: vec3) -> ClipPoint = clip(cam.proj * cam.view * (pos, 1))
 
 // The compiler interpolates lightDir from the vertices to both color functions.
-fn lightDir(pos) = lightPosition - (pos, 1)
-fn diffuse(light, normal) = abs(dot(normalize(light), normalize(normal)))
-fn shade(lightDir, normal)
+fn lightDir(pos: vec3) -> vec4 = lightPosition - (pos, 1)
+fn diffuse(light: vec4, normal: vec4) -> float = abs(dot(normalize(light), normalize(normal)))
+fn shade(lightDir: vec4, normal: vec4) -> Color
   let kd = (1, 0, 0) if abs(normal.x) == 1 else (0, 1, 0) if abs(normal.y) == 1 else (0, 0, 1)
   return kd * diffuse(lightDir, normal)
-fn checker(pos, lightDir) = (floor(pos.x / 5) + floor(pos.z / 5)) % 2 * diffuse(lightDir, (0, 1, 0, 1))
+fn checker(pos: vec3, lightDir: vec4) -> float = (floor(pos.x / 5) + floor(pos.z / 5)) % 2 * diffuse(lightDir, (0, 1, 0, 1))
 
 draw cube with turnPoint, shade
 draw ground with groundPoint, checker

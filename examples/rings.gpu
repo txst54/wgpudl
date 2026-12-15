@@ -1,8 +1,8 @@
 canvas(640, 360)
-param speed = 2 in -5..5
-fn wave(r) = .5 + .5 * cos(28 * r - time * speed)
-fn rings(uv) = (.12, wave(length((uv - .5) * (width / height, 1))), .85)
-fn glow(uv)
+param speed: float = 2 in -5..5
+fn wave(r: float) -> float = .5 + .5 * cos(28 * r - time * speed)
+fn rings(uv: vec2) -> vec3 = (.12, wave(length((uv - .5) * (width / height, 1))), .85)
+fn glow(uv: vec2) -> vec3
   let fringe = (3 / width, 0)
   return sample(rings, uv).rgb + .25 * sample(rings, uv + fringe).g
 draw screen with glow

@@ -1,8 +1,8 @@
 canvas(720, 480)
 let cam = camera(eye: (2, 2, 3)), sheet = grid(96, size: 4)
-param amplitude = .22 in 0..0.5
-fn wave(p) = amplitude * sin(6 * length(p.xz) - time * 3)
-fn bend(pos) = pos + (0, wave(pos), 0)
-fn paint(pos) = mix((.04,.15,.42), (.13,.92,.77), .5 + wave(pos))
+param amplitude: float = .22 in 0..0.5
+fn wave(p: vec3) -> float = amplitude * sin(6 * length(p.xz) - time * 3)
+fn bend(pos: vec3) -> vec3 = pos + (0, wave(pos), 0)
+fn paint(pos: vec3) -> vec3 = mix((.04,.15,.42), (.13,.92,.77), .5 + wave(pos))
 on drag: cam.orbit((0, 1, 0), -.01 * mouse.dx)
 draw sheet with bend, paint, cull: false

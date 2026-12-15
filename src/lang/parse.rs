@@ -13,6 +13,7 @@ pub const VARS: [&str; 12] =
     ["time", "dt", "now", "frame", "mouse", "width", "height", "key", "pi", "inf", "fps", "tau"];
 
 struct Frame {
+    local_types: HashMap<usize, Type>,
     scopes: Vec<Vec<(Name, usize)>>,
     slots: usize,
     captures: Vec<(usize, usize)>,
@@ -22,7 +23,7 @@ struct Frame {
 
 impl Frame {
     fn new(class: Option<Rc<Vec<Name>>>) -> Self {
-        Frame { scopes: vec![vec![]], slots: 0, captures: vec![], class, ctor: false }
+        Frame { local_types: HashMap::new(), scopes: vec![vec![]], slots: 0, captures: vec![], class, ctor: false }
     }
     fn add(&mut self, n: &str) -> usize {
         let s = self.slots;
@@ -86,6 +87,7 @@ pub(super) fn tokens(
     let def = |name: &str, body| {
         Rc::new(FnDef {
             name: name.into(),
+            local_types: p.frames[0].local_types.clone(),
             params: vec![],
             param_types: vec![],
             return_type: None,
@@ -373,6 +375,7 @@ impl Parser<'_> {
                     name,
                     params: fields.iter().map(|(n, _)| (n.clone(), None)).collect(),
                     param_types: fields.iter().map(|(_, t)| Some(t.clone())).collect(),
+                    local_types: Default::default(),
                     slots: fields.len(),
                     return_type: Some(ty),
                     captures: vec![],
@@ -449,8 +452,9 @@ impl Parser<'_> {
 
     fn param(&mut self, line: usize) -> R<()> {
         let name = self.ident()?;
+        let ty = if self.op(":") { Some(self.annotation()?) } else { None };
         self.want("=")?;
-        let init = self.sum()?;
+        let mut init = self.sum()?;
         let (mut range, mut options) = (None, None);
         if self.word("in") {
             match self.expr()? {
@@ -466,6 +470,10 @@ impl Parser<'_> {
         };
         self.end()?;
         let global = self.global(&name, false);
+        if let Some(t) = ty {
+            self.prog.global_types.insert(global, t.clone());
+            init = E::Typed(Box::new(init), t);
+        }
         self.prog.params.push(Param { global, label, init, range, options, line });
         Ok(())
     }
@@ -546,18 +554,31 @@ impl Parser<'_> {
             self.end()?
         }
         let f = self.frames.pop().unwrap();
+        let mut field_types = param_types.clone();
+        field_types.resize(fields.len(), None);
+        for stmt in &body {
+            if let S::Assign(E::Field(k), None, E::Typed(_, ty)) = &stmt.s {
+                field_types[*k] = Some(ty.clone());
+            }
+        }
         let init = Rc::new(FnDef {
             name: name.clone(),
             params,
             param_types,
             return_type: None,
+            local_types: f.local_types,
             slots: f.slots,
             captures: vec![],
             body,
             memo: false,
         });
-        let class =
-            Class { name: self.prog.globals[g].clone(), fields: fields.to_vec(), init, methods: Default::default() };
+        let class = Class {
+            name: self.prog.globals[g].clone(),
+            fields: fields.to_vec(),
+            field_types,
+            init,
+            methods: Default::default(),
+        };
         class.methods.set(methods).ok();
         self.prog.classes.push((g, Rc::new(class)));
         Ok(())
@@ -571,6 +592,9 @@ impl Parser<'_> {
         let mut types = vec![];
         while !self.op(")") {
             let n = self.ident()?;
+            if v.iter().any(|(key, _)| key == &n) {
+                return self.err(format!("duplicate parameter `{n}`"));
+            }
             types.push(if self.op(":") { Some(self.annotation()?) } else { None });
             let d = if self.op("=") { Some(self.expr()?) } else { None };
             v.push((n, d));
@@ -610,7 +634,17 @@ impl Parser<'_> {
             self.block()?
         };
         let f = self.frames.pop().unwrap();
-        Ok(Rc::new(FnDef { name, params, param_types, return_type, slots: f.slots, captures: f.captures, body, memo }))
+        Ok(Rc::new(FnDef {
+            name,
+            params,
+            local_types: f.local_types,
+            param_types,
+            return_type,
+            slots: f.slots,
+            captures: f.captures,
+            body,
+            memo,
+        }))
     }
 
     fn lambda(&mut self, params: Vec<Name>) -> R<E> {
@@ -628,6 +662,7 @@ impl Parser<'_> {
             param_types: vec![],
             return_type: None,
             params: params.into_iter().map(|p| (p, None)).collect(),
+            local_types: f.local_types,
             slots: f.slots,
             captures: f.captures,
             body: vec![St { line, s: S::Return(Some(e)) }],
@@ -925,6 +960,9 @@ impl Parser<'_> {
             } else {
                 let slots: Vec<usize> = names.iter().map(|n| self.frames.last_mut().unwrap().add(n)).collect();
                 if slots.len() == 1 {
+                    if let Some(t) = ty {
+                        self.frames.last_mut().unwrap().local_types.insert(slots[0], t);
+                    }
                     v.push(St { line, s: S::Let(slots[0], e) })
                 } else {
                     v.push(St { line, s: S::LetMany(slots.clone(), e) });
