@@ -229,6 +229,25 @@ pub fn compile(
 mod tests {
     use super::*;
     #[test]
+    fn vector_mix_keeps_native_rounding() {
+        let (p, _) = crate::lang::modules::link(
+            "mix.gpu",
+            "fn shade(uv: vec2) -> vec3 = mix(vec3(uv.x), vec3(1), uv.y)",
+            &|_| None,
+        )
+        .unwrap();
+        let stage = compile(
+            &[p.fns[0].1.clone()],
+            &[("pos".into(), T::V(2)), ("uv".into(), T::V(2))],
+            &[],
+            &Options { camera: false, bottom_left: false, depth_only: false, flat: BTreeSet::new() },
+            &mut |_| unreachable!(),
+        )
+        .unwrap();
+        assert!(stage.wgsl.contains("mix("));
+    }
+
+    #[test]
     fn check_limits_for_a_six_attachment_pass() {
         let (p, _) =
             crate::lang::modules::link("reservoirs.gpu", include_str!("../../tests/fixtures/reservoirs.gpu"), &|_| {

@@ -1530,11 +1530,9 @@ return data;
             }
             "mix" => {
                 need(3)?;
-                let (mut s, t) = all(&[f(&v[0])?, f(&v[1])?, f(&v[2])?])?;
-                if !matches!(v[2].t, T::V(_)) {
-                    s[2] = v[2].to(T::F)?
-                }
-                x(format!("({} * (1.0 - {2}) + {} * {2})", s[0], s[1], s[2]), t)
+                let (s, t) = all(&[f(&v[0])?, f(&v[1])?, f(&v[2])?])?;
+                // Expanding the arithmetic changes rounding and evaluates the weight twice.
+                x(format!("mix({}, {}, {})", s[0], s[1], s[2]), t)
             }
             "step" => {
                 need(2)?;
