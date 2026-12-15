@@ -58,6 +58,19 @@ void main() { gl_FragColor = vec4(color(), 1.); }
   assert.deepEqual([...pixels.slice(0, 4)], [255, 0, 0, 255])
   assert.deepEqual([...pixels.slice(-4)], [0, 255, 0, 255])
   console.log('module-local shader names and uniforms ok')
+  for (const side of ['left', 'right']) {
+    const folder = path.join(dir, side)
+    fs.mkdirSync(folder)
+    fs.writeFileSync(path.join(folder, 'main.gpu'), 'shader paint = "paint.frag"\n')
+    fs.writeFileSync(path.join(folder, 'paint.frag'), '#include "colors.glsl"\nvoid main(){gl_FragColor=tint();}\n')
+    fs.writeFileSync(path.join(folder, 'colors.glsl'), `vec4 tint(){return vec4(${side === 'left' ? '1.,0.,0.' : '0.,1.,0.'},1.);}`)
+  }
+  const entry = path.join(dir, 'app.gpu')
+  fs.writeFileSync(entry, fs.readFileSync(entry, 'utf8').replace('left.gpu', 'left/main.gpu').replace('right.gpu', 'right/main.gpu'))
+  const siblings = await runScenario(browser, dir, [['step', 1], ['shot', 'both']])
+  for (const [msg] of siblings.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
+  assert.equal(compare(modules.shots.modules.png, siblings.shots.both.png).any, 0)
+  console.log('sibling fallback shaders and their local includes ok')
   fs.writeFileSync(path.join(dir, 'app.gpu'), `canvas(32, 32)
 fn accumulate(uv) = previous(uv).r + .125
 fn result(uv) = sample(accumulate, uv).r

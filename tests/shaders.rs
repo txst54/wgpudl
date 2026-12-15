@@ -50,3 +50,26 @@ fn explicit_shader_paths_and_invalid_entries() {
     }
     assert!(load(&[], false, &file, &[]).is_err());
 }
+
+#[test]
+fn sibling_includes_keep_their_paths() {
+    let files = |name: &str| {
+        Some(
+            match name {
+                "ui/math.glsl" => "float ui;",
+                "scene/math.glsl" => "float scene;",
+                "scene/both.glsl" => "#include \"math.glsl\"\n#include \"../ui/math.glsl\"",
+                _ => return None,
+            }
+            .into(),
+        )
+    };
+    let result = expand_at(
+        "scene/main.frag",
+        "#include \"both.glsl\"\n#include \"./math.glsl\"",
+        &files,
+        &mut Default::default(),
+    )
+    .unwrap();
+    assert_eq!(result, "float scene;\nfloat ui;\n");
+}

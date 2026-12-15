@@ -116,25 +116,48 @@ pub fn includes(src: &str) -> Vec<String> {
         .collect()
 }
 
-/// Splice includes, each file at most once per stage, so libraries can list their own dependencies.
-pub fn expand(src: &str, files: &dyn Fn(&str) -> Option<String>, seen: &mut HashSet<String>) -> Result<String, String> {
-    let mut out = String::new();
-    for l in src.lines() {
-        match l.trim().strip_prefix("#include") {
-            Some(r) => {
-                let name = r.trim().trim_matches(['"', '<', '>']).to_string();
-                if seen.insert(name.clone()) {
-                    let body = files(&name).ok_or_else(|| format!("shader include \"{name}\" not found"))?;
-                    out += &expand(&body, files, seen)?;
-                }
-            }
-            None => {
-                out += l;
-                out.push('\n')
+/// Resolve beside the containing shader first. Older apps also share a
+/// shaders/ directory and sometimes keep includes beside the entry script.
+pub fn candidates(parent: &str, name: &str) -> Vec<String> {
+    let mut result = vec![];
+    for base in [parent, "shaders/_", "_"] {
+        if let Ok(p) = crate::lang::modules::relative(base, name) {
+            if !result.contains(&p) {
+                result.push(p)
             }
         }
     }
+    result
+}
+
+/// Splice each dependency at most once per stage, using the resolved path
+/// as its identity so independent modules can each include e.g. math.glsl.
+pub fn expand_at(
+    parent: &str,
+    src: &str,
+    files: &dyn Fn(&str) -> Option<String>,
+    seen: &mut HashSet<String>,
+) -> Result<String, String> {
+    let mut out = String::new();
+    for l in src.lines() {
+        if let Some(r) = l.trim().strip_prefix("#include") {
+            let name = r.trim().trim_matches(['"', '<', '>']);
+            let (path, body) = candidates(parent, name)
+                .into_iter()
+                .find_map(|p| files(&p).map(|s| (p, s)))
+                .ok_or_else(|| format!("shader include \"{name}\" not found in \"{parent}\""))?;
+            if seen.insert(path.clone()) {
+                out += &expand_at(&path, &body, files, seen)?;
+            }
+        } else {
+            out += l;
+            out.push('\n')
+        }
+    }
     Ok(out)
+}
+pub fn expand(src: &str, files: &dyn Fn(&str) -> Option<String>, seen: &mut HashSet<String>) -> Result<String, String> {
+    expand_at("", src, files, seen)
 }
 
 /// Split a combined file on `#vertex` / `#fragment` lines; text above the first marker is shared.

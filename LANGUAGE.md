@@ -11,6 +11,50 @@ Start with the [complete browser example](README.md#try-it). The shorter example
 
 A function runs only when called. Put its call inside `on frame` to run it every frame, even if its body draws. Define a mesh once with `let shape = box()` to avoid creating it again at each draw.
 
+## Modules
+
+Use a plain import to split one app into files that share globals. Each file runs once per namespace at its first import. The linker resolves imports relative to their containing script and reports missing files and cycles. Keep the files under the entry script's directory. Ordinary asset paths such as `rig("wolf.dae")` remain relative to the entry script.
+
+```text
+canvas(800, 600)
+let cam = camera()
+import "controls.gpu"
+import "render.gpu"
+draw box() with shade
+```
+
+Use an alias to isolate a module's globals, functions, classes and shader declarations. In this example both modules export `paint`. Qualified references work in CPU code and GPU expressions.
+
+```text
+canvas(800, 400, origin: "bottom-left")
+import water from "water/main.gpu"
+import land from "land/main.gpu"
+draw screen with water.paint, viewport: (0, 0, 400, 400)
+draw screen with land.paint, viewport: (400, 0, 400, 400)
+```
+
+For example, **water/main.gpu** can use the script language.
+
+```text
+let tint = (.1, .45, .9)
+fn paint(uv) = tint * (.7 + .3 * cos(30 * uv.y - time))
+```
+
+**land/main.gpu** can embed a fallback shader with the same name. When mixing GLSL with script draws, set `origin: "bottom-left"` on the canvas so the generated stages use the same raster convention as GLSL.
+
+```text
+let tint = (.1, .6, .25)
+shader paint = """
+#fragment
+uniform vec3 tint;
+void main() { gl_FragColor = vec4(tint, 1.0); }
+"""
+```
+
+Alternatively write `shader paint = "paint.frag"` in each module. Each path is relative to that module. Use an explicit extension. Includes first look beside their containing shader, then in the entry script's `shaders/` directory and finally beside the entry script. A helper declared as `shader colors = """…"""` in a GLSL module can be included as `#include "colors.glsl"` in another embedded block in that namespace.
+
+The browser host and native runner both load modules. From Rust, call `lang::modules::link(name, source, &load)`, where `load` receives a normalized path relative to the entry directory and returns `Option<String>`. It returns the parsed program and a source map. Use `sources.render(error)` to report runtime errors at the original file and line.
+
 ## Values and control flow
 
 ```text
@@ -103,8 +147,36 @@ Use `draw shape with paint` for the default transform. With two functions the fi
 - A vertex function returns a 2D clip position, a 3D point projected by the active camera, or a 4D WebGPU clip position. Without a camera a 3D point is already in normalized device coordinates.
 - A color function returns grayscale, RGB, or RGBA. On `screen`, `uv` runs from (0,0) at the top left to (1,1) at the bottom right. `pos` is the 2D clip position.
 - Read globals, derived values, clock values and object fields directly. They are captured when the draw runs. Shared helper functions specialize to their argument types. The same helper can also run on the CPU or in `gpu for`.
-- `sample(image, uv)` returns RGBA from a texture or color target at mip level zero. When `image` names a function, it runs as a fullscreen pass at the destination size. Its RGBA16F output is shared by all its consumers in that draw. Dependencies run before their consumers. Cycles are an error. Use explicit targets or external shader pass chains for history.
-- Render functions use the GPU math subset. An inline shader such as `draw screen with uv -> tint * uv.x` can capture a local `tint`. A method used as a render stage can read its receiver’s fields. Use ordinary named functions for nested math calls. Render functions cannot write storage or launch draws. For explicit interpolation modes, depth textures, or multiple render targets, supply WGSL or GLSL.
+- `sample(image, uv)` returns RGBA from a texture or color target at mip level zero. When `image` names a function, it runs as a fullscreen pass at the destination size. Its RGBA16F output is shared by all its consumers in that draw. Dependencies run before their consumers. Cycles are an error. Use `previous(uv)` in a sampled function for frame history.
+- Render functions use the GPU math subset. An inline shader such as `draw screen with uv -> tint * uv.x` can capture a local `tint`. A method used as a render stage can read its receiver’s fields. Use ordinary named functions for nested math calls. Render functions cannot write storage or launch draws. For multiple color attachments, use a WGSL or GLSL block.
+
+### Vertex outputs, instances and shadows
+
+For a named color function, a parameter can also name a function in its own module. The compiler evaluates that function at each vertex and interpolates its numeric or vector result. Explicit draw inputs and mesh attributes take precedence. Use `flat: "kind"` or `flat: ["kind", "id"]` to turn interpolation off for selected color inputs.
+
+```text
+let cam = camera(), light = (-1, 2, 3)
+fn place(pos, offset) = pos + offset
+fn lightDir(pos, offset) = light - place(pos, offset)
+fn shade(normal, lightDir, tint) = tint * abs(dot(normal.xyz, normalize(lightDir)))
+draw box() with place, shade, offset: [(-1,0,0),(1,0,0)], tint: (.2,.6,.9)
+```
+
+Here the offset list supplies two instances and tint is constant. For a depth pass use `let shadow = target(1024, 1024, "depth")` followed by `draw shape with lightPoint to shadow`. The single function supplies vertex positions. In a subsequent color function, `sample(shadow, uv, z)` returns a depth comparison. See [Cloth lighting](https://github.com/txst54/wasm-cloth-sim/blob/wgpudl/lighting.gpu).
+
+### Records and frame history
+
+Use ordinary record literals to return several values from a helper. The compiler generates WGSL structs for GPU locals, parameters and function results. Field names must be constant and unique. A GPU record's field order and types determine its layout. Record fields can contain other records. A script color stage still returns a scalar, RGB or RGBA.
+
+```text
+fn brush(uv) = {color: (.2, .7, 1), weight: max(0, 1 - 30 * length(uv - .5))}
+fn accumulate(uv)
+  let b = brush(uv)
+  return previous(uv).rgb * .96 + b.color * b.weight
+draw screen with uv -> sample(accumulate, uv).rgb
+```
+
+`previous(uv)` gives a sampled, named top-level pass its last RGBA16F output. The first read is zero. The runtime exchanges two textures once per rendered frame, sharing the first evaluation of that function across consumers. Changing the output size clears its history. A pass that is skipped keeps its last result. Use separate functions for independent histories. See [trails.gpu](examples/trails.gpu) for an animated example.
 
 ## External shaders and draws
 
@@ -144,6 +216,33 @@ run effect
 ```
 
 If both shaders sample `history`, the first reads its previous result and the second reads its current result. The runtime alternates two textures and rebuilds them on resize. A pass label names the first output. Individual fragment outputs also match samplers by name. Unconsumed outputs go to the canvas. Keep a chain in a persistent variable to retain history. A stage can request a fixed intermediate resolution with `"blur"(size: (512, 256))`.
+
+### Sharing per-pixel records between GLSL passes
+
+Use the same `shader` declaration for several passes. The suffix in `"effect:step"` selects a no-argument function in its fragment stage. Only functions reachable from that entry need bindings.
+
+```text
+shader effect = """
+#fragment
+uniform vec2 resolution;
+struct Pixel { vec3 color; float age; };
+#channel Pixel history
+void step() {
+    Pixel last = history(gl_FragCoord.xy / resolution);
+    put_history(Pixel(vec3(.8,.5,.2), last.age + 1.));
+}
+void display() {
+    Pixel p = history(gl_FragCoord.xy / resolution);
+    gl_FragColor = vec4(p.color * min(p.age / 60., 1.), 1.);
+}
+"""
+let fade = passes "effect:step" -> "effect:display"
+run fade
+```
+
+`#channel Type name` generates a reader `name(uv)` and a writer `put_name(value)`. The compiler packs the value into as many RGBA32F attachments as needed, four components per attachment. The example reads the previous frame in `step` and this frame's result in `display`. History starts at zero. Use `float`, `vec2`, `vec3`, `vec4` or a previously declared flat struct with those field types. Passes must agree on the fields and their order. The adapter must support the total number and size of the attachments.
+
+For ray intersections, `let scene = bvh(points)` creates a tree from consecutive triples of vertices. A GLSL fragment stage can declare `#bvh scene` and call `float t = scene(origin, ray, maxDistance, normal)` with a local `vec3 normal`. The function returns the nearest triangle distance along the ray and writes the face normal, or returns `maxDistance` on a miss. The compiler connects the tree's fields and generates the traversal code from [std/bvh.glsl](std/bvh.glsl).
 
 ## Compute
 

@@ -30,7 +30,7 @@ impl Sources {
     }
 }
 
-fn relative(parent: &str, path: &str) -> Result<String, String> {
+pub(crate) fn relative(parent: &str, path: &str) -> Result<String, String> {
     if path.starts_with('/') || path.contains(['\\', ':', '?', '#', '%', '\n']) || path.is_empty() {
         return Err(format!("expected a relative module path, got `{path}`"));
     }

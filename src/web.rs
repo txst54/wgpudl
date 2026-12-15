@@ -67,6 +67,9 @@ impl App {
     pub fn includes(src: &str) -> String {
         crate::shader::includes(src).join("\n")
     }
+    pub fn candidates(parent: &str, name: &str) -> String {
+        crate::shader::candidates(parent, name).join("\n")
+    }
     pub fn file(&mut self, name: String, data: Vec<u8>) {
         self.vm.host.files.insert(name, Rc::new(data));
     }

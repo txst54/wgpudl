@@ -44,7 +44,12 @@ async function load(app, base) {
     const data = new Uint8Array(await r.arrayBuffer())
     app.file(name, data)
     const more = App.includes(new TextDecoder().decode(data))
-    if (more) await Promise.all(more.split('\n').map(async (n) => (await text(`shaders/${n}`)) || text(n)))
+    if (more) await Promise.all(more.split('\n').map(async n => {
+      for (const candidate of App.candidates(path, n).split('\n')) {
+        if (candidate && await text(candidate)) return
+      }
+      throw new Error(`${path} cannot load shader include ${n}`)
+    }))
     return true
   }
   const shader = async (n) => {
@@ -61,7 +66,7 @@ async function load(app, base) {
   const list = (s) => (s ? s.split('\n') : [])
   const shaders = list(app.shaders())
   const paths = new Set(shaders.map(n => n.split(':')[0]))
-  await Promise.all([...shaders.map(shader), ...list(app.assets()).filter(n => !paths.has(n)).map(asset)])
+  await Promise.all([...[...paths].map(shader), ...list(app.assets()).filter(n => !paths.has(n)).map(asset)])
 }
 
 customElements.define('gpu-app', class extends HTMLElement {

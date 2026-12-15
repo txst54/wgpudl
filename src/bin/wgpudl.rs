@@ -33,7 +33,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 load(dir, &entry.path(), vm)?
             } else if entry.file_type()?.is_file() {
                 let key = entry.path().strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/");
-                vm.host.files.insert(key, Rc::new(fs::read(entry.path())?));
+                vm.host.files.entry(key).or_insert(Rc::new(fs::read(entry.path())?));
             }
         }
         Ok(())
@@ -47,7 +47,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .filter(|(path, _)| path.ends_with(".wgsl") || path.ends_with(".glsl"))
             .map_or(raw.as_str(), |(path, _)| path);
         if s.contains('.') && !s.contains('\n') && dir.join(s).is_file() {
-            vm.host.files.insert(s.to_string(), Rc::new(fs::read(dir.join(s))?));
+            vm.host.files.entry(s.to_string()).or_insert(Rc::new(fs::read(dir.join(s))?));
+        }
+    }
+    // Follow explicit shader dependencies outside the conventional shaders/ directory.
+    let mut pending = vm.prog.shaders.iter().map(|s| s.split(':').next().unwrap().to_string()).collect::<Vec<_>>();
+    let mut seen = std::collections::HashSet::new();
+    while let Some(path) = pending.pop() {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let Some(source) = vm.host.text(&path) else { continue };
+        for name in wgpudl::shader::includes(&source) {
+            for key in wgpudl::shader::candidates(&path, &name) {
+                if !vm.host.files.contains_key(&key) {
+                    let Ok(data) = fs::read(dir.join(&key)) else { continue };
+                    vm.host.files.insert(key.clone(), Rc::new(data));
+                }
+                pending.push(key);
+                break;
+            }
         }
     }
     vm.main().map_err(fail)?;

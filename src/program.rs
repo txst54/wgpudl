@@ -181,7 +181,11 @@ pub fn load(
     let mut varyings = HashMap::new();
     let title = names.join(" + ");
     let include = |n: &str| file(&format!("shaders/{n}")).or_else(|| file(n));
-    let glsl = |s: &str| expand(s, &include, &mut Default::default());
+    let glsl = |path: &str, s: &str| {
+        let explicit = [".wgsl", ".glsl", ".vert", ".frag"].iter().any(|ext| path.ends_with(ext));
+        let parent = if path.contains('\n') || !explicit { "shaders/_" } else { path };
+        expand_at(parent, s, file, &mut Default::default())
+    };
     let (mut vs, mut fs, mut out): (Option<(String, String)>, Option<(String, String)>, Vec<(Stage, Module)>) =
         (None, None, vec![]);
     for full in names {
@@ -198,7 +202,7 @@ pub fn load(
         };
         let wgsl = if inline && full.contains("fn ") { Some(full.to_string()) } else { try_file(".wgsl") };
         if let Some(src) = wgsl {
-            let modules = compile_wgsl(&glsl(&src)?).map_err(|e| format!("in shader \"{n}\":\n{e}"))?;
+            let modules = compile_wgsl(&glsl(n, &src)?).map_err(|e| format!("in shader \"{n}\":\n{e}"))?;
             if !modules.iter().any(|(s, m)| (*s == Stage::Compute) == compute && entry.is_none_or(|e| e == m.entry)) {
                 let kind = if compute { "compute" } else { "render" };
                 return Err(format!("no matching {kind} entry point in \"{full}\""));
@@ -248,12 +252,12 @@ pub fn load(
     }
     // a lone fragment shader borrows a vertex shader that provides what it reads, or the built-in fullscreen one
     if vs.is_none() {
-        let (_, f) = fs.as_ref().ok_or_else(|| format!("no shader stages in \"{title}\""))?;
-        let need = stage_inputs(&glsl(f)?);
+        let (path, f) = fs.as_ref().ok_or_else(|| format!("no shader stages in \"{title}\""))?;
+        let need = stage_inputs(&glsl(path, f)?);
         vs = spare_vertex.iter().find_map(|n| {
             let v = include(&format!("{n}.vert"))
                 .or_else(|| include(&format!("{n}.glsl")).and_then(|s| split_stages(&s).0))?;
-            let have = stage_outputs(&glsl(&v).ok()?);
+            let have = stage_outputs(&glsl(n, &v).ok()?);
             need.iter().all(|n| have.contains(n)).then(|| (n.to_string(), v))
         });
         if vs.is_none() && need.len() <= 1 {
@@ -265,9 +269,9 @@ pub fn load(
     else {
         return Err(format!("\"{title}\" has no vertex shader"));
     };
-    let v = compile_glsl(&glsl(&v)?, Stage::Vertex, &mut varyings)
+    let v = compile_glsl(&glsl(&vn, &v)?, Stage::Vertex, &mut varyings)
         .map_err(|e| format!("in vertex shader \"{vn}\":\n{e}"))?;
-    let f = compile_glsl(&glsl(&f)?, Stage::Fragment, &mut varyings)
+    let f = compile_glsl(&glsl(&fnm, &f)?, Stage::Fragment, &mut varyings)
         .map_err(|e| format!("in fragment shader \"{fnm}\":\n{e}"))?;
     Program::link(&title, vec![(Stage::Vertex, v), (Stage::Fragment, f)])
 }

@@ -35,9 +35,21 @@ Save the four-line script above as **app.gpu**. To keep the entire app in one HT
 
 Run `python3 -m http.server 8000` from the app directory. Open [localhost:8000](http://localhost:8000) in a WebGPU browser. Change **speed** to reverse or pause the rings. Edit the script and reload. No per-app build step is needed. Deployment needs HTTPS or localhost and a server that serves WebAssembly as `application/wasm`.
 
+## Split an app into modules
+
+```text
+import sky from "sky.gpu"
+import hills from "hills.gpu"
+import "controls.gpu"
+draw screen with sky.paint
+draw terrain with hills.paint
+```
+
+A plain import shares the surrounding scope. An alias gives functions, globals and fallback shaders a separate namespace. [Module examples](LANGUAGE.md#modules) show how two modules can each define `paint` and use their own uniforms and includes.
+
 ## One function can run in multiple places
 
-[Waves](examples/waves.gpu) uses `wave` in the vertex and fragment stages. Run it by serving this repository and opening [/examples/](http://localhost:8000/examples/). [Rings](examples/rings.gpu) samples a shared pass twice. [Layers](examples/layers.gpu) shares one source pass between two consumers and captures a local tint. [Menger](examples/menger.gpu) includes the geometry, shading and controls in one file.
+[Waves](examples/waves.gpu) uses `wave` in the vertex and fragment stages. Run it by serving this repository and opening [/examples/](http://localhost:8000/examples/). [Rings](examples/rings.gpu) samples a shared pass twice. [Layers](examples/layers.gpu) shares one source pass between two consumers and captures a local tint. [Trails](examples/trails.gpu) uses records and reads the previous frame. [Menger](examples/menger.gpu) includes the geometry, shading and controls in one file.
 
 ```text
 let cam = camera(eye: (2, 2, 3)), sheet = grid(96, size: 4)
@@ -83,7 +95,7 @@ This writes the fifth frame at a fixed 16 ms timestep. The runner loads local sh
 
 ## Example branches
 
-See the [measured line counts and image comparisons](tests/parity/RESULTS.md). Each app has a single script and a three-line HTML entry point. Clone the `wgpudl` branch with `--recurse-submodules` to include its pinned runtime.
+See the [measured line counts and image comparisons](tests/parity/RESULTS.md). Each app has two to four script modules and a three-line HTML entry point. Four use script functions throughout. The path tracer also uses inline GLSL blocks for its rendering algorithms. Clone the `wgpudl` branch with `--recurse-submodules` to include its pinned runtime.
 
 - [Menger](https://github.com/txst54/cs354h-menger/tree/wgpudl) builds geometry recursively and regenerates it when the level changes.
 - [Skinning](https://github.com/txst54/cs354h-skinning/tree/wgpudl) poses a rig and draws thumbnails into separate targets.
