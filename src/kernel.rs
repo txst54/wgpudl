@@ -190,6 +190,9 @@ struct Gen<'a> {
     annotations: HashMap<(usize, usize), Type>,
     records: Vec<Vec<(Name, T)>>,
     arrays: Vec<(T, usize)>,
+    fills: BTreeSet<usize>,
+    fragment: bool,
+    frag_coord: bool,
     expected: Option<Type>,
     rets: HashMap<usize, T>,
     insts: Vec<String>,
@@ -217,6 +220,9 @@ fn generator(get: Get, own: HashSet<usize>) -> Gen {
         annotations: HashMap::new(),
         records: vec![],
         arrays: vec![],
+        fills: Default::default(),
+        fragment: false,
+        frag_coord: false,
         expected: None,
         rets: HashMap::new(),
         insts: vec!["main".into()],
@@ -380,13 +386,17 @@ impl Gen<'_> {
                 }
             }
         }
-        let shape = (element, items.len());
-        let id = self.arrays.iter().position(|s| *s == shape).unwrap_or_else(|| {
-            self.arrays.push(shape);
-            self.arrays.len() - 1
-        });
+        let id = self.array_id(element, items.len());
         let args = items.iter().map(|v| v.to(element)).collect::<R<Vec<_>>>()?;
         Ok(x(format!("Array{id}({})", args.join(",")), T::Array(id)))
+    }
+
+    fn array_id(&mut self, element: T, len: usize) -> usize {
+        let shape = (element, len);
+        self.arrays.iter().position(|s| *s == shape).unwrap_or_else(|| {
+            self.arrays.push(shape);
+            self.arrays.len() - 1
+        })
     }
 
     /// Evaluate typed literals with context so that, for example, an integer
@@ -489,6 +499,18 @@ impl Gen<'_> {
             }
             result += "}\n";
         }
+        for &id in &self.fills {
+            let (element, n) = self.arrays[id];
+            result += &format!(
+                "fn fill{id}(value:{}) -> Array{id} {{
+var data:Array{id};
+for(var i=0; i<{n}; i++) {{data[i]=value;}}
+return data;
+}}
+",
+                wgsl(element)
+            );
+        }
         result
     }
 
@@ -499,7 +521,7 @@ impl Gen<'_> {
             E::Field(k) if self.inst == 0 => Place::Field(*k),
             E::Field(k) => Place::Receiver(self.stage?, *k),
             E::Local(k) if self.inst != 0 => Place::Captured(self.stage?, *self.captures.get(&(self.inst, *k))?),
-            E::Var(n) => Place::Var(n.clone()),
+            E::Var(n) if &**n != "fragCoord" => Place::Var(n.clone()),
             E::Local(k) if self.inst == 0 && !self.own.contains(k) => Place::Local(*k),
             E::Member(o, n, _) => Place::Member(Box::new(self.place(o)?), n.clone()),
             _ => return None,
@@ -1075,6 +1097,13 @@ impl Gen<'_> {
             return self.uniform(p);
         }
         Ok(match e {
+            E::Var(n) if &**n == "fragCoord" => {
+                if !self.fragment {
+                    return err("fragCoord requires a fragment shader");
+                }
+                self.frag_coord = true;
+                x("fragCoord", T::V(3))
+            }
             E::Typed(e, ty) => self.expr_as(e, ty)?,
             E::List(items) => {
                 let values = items.iter().map(|e| self.expr(e)).collect::<R<_>>()?;
@@ -1414,6 +1443,20 @@ impl Gen<'_> {
         if matches!(n, "previous" | "sample" | "history") {
             return self.read_pass(n, a);
         }
+        if n == "fill" {
+            let Some(E::Lit(V::Num(len))) = a.pos.first() else { return err("GPU fill needs a constant length") };
+            if len.fract() != 0.0 || !(1.0..=65536.0).contains(len) {
+                return err("GPU fill length must be an integer from 1 to 65536");
+            }
+            let value = match a.pos.as_slice() {
+                [_] if a.named.is_empty() => x("0.0", T::F),
+                [_, e] if a.named.is_empty() => self.expr(e)?,
+                _ => return err("GPU fill takes a constant length and optional value"),
+            };
+            let id = self.array_id(value.t, *len as usize);
+            self.fills.insert(id);
+            return Ok(x(format!("fill{id}({})", value.s), T::Array(id)));
+        }
         if n == "len" {
             if let Some((k, _)) = a.pos.first().map(|e| self.list(e)).transpose()?.flatten() {
                 return self.length(k);
@@ -1534,6 +1577,11 @@ impl Gen<'_> {
                 need(1)?;
                 let a = f(&v[0])?;
                 x(format!("length({})", a.s), T::F)
+            }
+            "unit" => {
+                need(1)?;
+                let T::V(k) = v[0].t else { return bad(v[0].t, "a vector") };
+                x(format!("normalize({})", v[0].s), T::V(k))
             }
             "normalize" => {
                 need(1)?;

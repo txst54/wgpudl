@@ -134,7 +134,7 @@ impl Layout {
         }
     }
 
-    pub(super) fn fragment(&self, value: &str) -> String {
+    pub(super) fn fragment(&self, value: &str, init: &str) -> String {
         let mut fields = String::new();
         let mut args = vec![];
         for (i, (f, values)) in self.formats.iter().zip(&self.lanes).enumerate() {
@@ -145,7 +145,7 @@ impl Layout {
             args.push(format!("{ty}({})", values.join(",")));
         }
         format!(
-            "struct PassOutput {{ {fields} }}\n@fragment fn fs(v:Raster)->PassOutput {{\nlet result={value};\nreturn PassOutput({});\n}}\n",
+            "struct PassOutput {{ {fields} }}\n@fragment fn fs(v:Raster)->PassOutput {{\n{init}let result={value};\nreturn PassOutput({});\n}}\n",
             args.join(",")
         )
     }

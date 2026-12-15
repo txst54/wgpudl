@@ -1,0 +1,33 @@
+// Import this module once per tree, then assign tree.nodes = bvh(points).
+// Points are consecutive triangles. A miss returns the supplied distance and a zero normal.
+let nodes
+struct Contact
+  t: float, normal: vec3
+
+fn nearest(origin: vec3, ray: vec3, limit: float) -> Contact
+  let hit = Contact(limit, vec3(0))
+  if nodes.root < 0: return hit
+  // bvh() pairs adjacent nodes at each level, so 32 entries cover signed node indices.
+  let stack: float[32] = fill(32, nodes.root), count = 1
+  while count > 0
+    count -= 1
+    let node = stack[count], k = 2 * node
+    let a = (nodes.boxes[k] - origin) / ray, b = (nodes.boxes[k + 1] - origin) / ray
+    let nearT = max(min(a, b)), farT = min(max(a, b))
+    if not (nearT < farT and farT > 0): continue
+    if nodes.children[k] >= 0
+      stack[count] = nodes.children[k]
+      stack[count + 1] = nodes.children[k + 1]
+      count += 2
+      continue
+
+    // Two-sided Möller–Trumbore intersection.
+    let i = 3 * nodes.faces[k + 1], p = nodes.points[i]
+    let ab = nodes.points[i + 1] - p, ac = nodes.points[i + 2] - p
+    let h = cross(ray, ac), s = origin - p, q = cross(s, ab), det = dot(ab, h)
+    if abs(det) < .00001: continue
+    let inv = 1 / det, u = inv * dot(s, h), v = inv * dot(ray, q)
+    if u < 0 or u > 1 or v < 0 or u + v > 1: continue
+    let t = inv * dot(ac, q)
+    if t > .00001 and t < hit.t: hit = Contact(t, unit(cross(ab, ac)))
+  return hit

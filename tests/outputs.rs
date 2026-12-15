@@ -94,3 +94,52 @@ fn invalid_outputs_are_script_errors() {
         assert!(e.msg.contains(expected), "{source}: {e:?}");
     }
 }
+
+#[test]
+fn fragment_coordinates_and_local_scratch_arrays() {
+    check(
+        r#"
+struct Entry
+  samplePoint: vec3
+  weight: float
+fn locate() -> vec3 = fragCoord
+fn gather(uv: vec2) -> Entry
+  let data: Entry[17] = fill(17, Entry(locate(), .5))
+  let index = floor(uv.x * 16)
+  data[index].weight += .5
+  return data[index]
+fn output(uv: vec2) -> vec3 = unit(sample(gather, uv).samplePoint + fragCoord)
+draw screen with output
+"#,
+    )
+    .unwrap();
+    for (src, msg) in [
+        ("let coord = fragCoord\ndraw screen with uv -> coord", "fragment"),
+        ("fn vertex(pos) = fragCoord\ndraw screen with vertex, uv -> uv.x", "fragment"),
+        ("fn shade(uv) = fill(width, 0)[0]\ndraw screen with shade", "constant length"),
+        ("fn shade(uv) = fill(0, 0)[0]\ndraw screen with shade", "length"),
+    ] {
+        assert!(check(src).unwrap_err().msg.contains(msg), "{src}");
+    }
+}
+
+#[test]
+fn script_bvh_is_shared_between_host_and_gpu() {
+    let (p, _) = link(
+        "app.gpu",
+        r#"
+import tree from "tree.gpu"
+tree.nodes = bvh([(-1,-1,0),(1,-1,0),(0,1,0),(-1,-1,2),(1,-1,2),(0,1,2)])
+fn cast(p: vec2) -> float = tree.nearest((p,-1), (0,0,1), 10).t
+print(cast((0,0)))
+print(cast((3,3)))
+draw screen with uv -> cast(uv)
+"#,
+        &|_| Some(include_str!("../std/bvh.gpu").into()),
+    )
+    .unwrap();
+    let mut vm = Vm::new(p);
+    vm.main().unwrap();
+    assert_eq!(vm.host.log, ["1", "10"]);
+    vm.run(&vm.prog.frame.clone().unwrap()).unwrap();
+}

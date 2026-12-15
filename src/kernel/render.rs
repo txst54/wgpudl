@@ -96,6 +96,7 @@ pub fn compile(
     }
     for _ in 0..40 {
         g.changed = false;
+        g.fragment = false;
         g.tmp = 0;
         g.known.clear();
         g.fns.iter_mut().for_each(|f| *f = None);
@@ -130,9 +131,11 @@ pub fn compile(
                     Ok(x(format!("v.p{i}"), attrs[i].1))
                 })
                 .collect::<R<Vec<_>>>()?;
+            g.fragment = true;
             let color = g.invoke(fragment, args, Some(stages.len() - 1))?;
+            let init = if g.frag_coord { "fragCoord=v.clip.xyz;" } else { "" };
             if let Some(layout) = &g.output {
-                layout.fragment(&color.s)
+                layout.fragment(&color.s, init)
             } else {
                 let rgba = match color.t {
                     T::Record(_) | T::Array(_) => return err("declare a return type for a record or array pass"),
@@ -141,7 +144,7 @@ pub fn compile(
                     T::F | T::I => format!("vec4f(vec3f({}),1.0)", color.to(T::F)?),
                     _ => return err("color functions return a number, RGB or RGBA"),
                 };
-                format!("@fragment fn fs(v:Raster)->@location(0) vec4f {{return {rgba};}}\n")
+                format!("@fragment fn fs(v:Raster)->@location(0) vec4f {{{init}return {rgba};}}\n")
             }
         } else {
             String::new()
@@ -153,6 +156,9 @@ pub fn compile(
             return err("neighbor queries require gpu for");
         }
         let mut src = String::from(HELP);
+        if g.frag_coord {
+            src += "var<private> fragCoord:vec3f;\n";
+        }
         let mut fields = String::new();
         if projected {
             fields += "viewProj: mat4x4f, ";

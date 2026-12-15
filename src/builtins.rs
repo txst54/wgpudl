@@ -97,17 +97,8 @@ pub static TABLE: &[Builtin] = &[
     e("distance", |_, a| {
         Ok(V::Num(length(&args([bin(crate::lang::ast::Op::Sub, a.want(0, "a")?, a.want(1, "b")?)?]), 0)?))
     }),
-    e("normalize", |_, a| match a.want(0, "v")? {
-        V::Quat(q) => Ok(V::Quat(qnorm(*q))),
-        v => {
-            let l = length(a, 0)?;
-            if l == 1.0 || l == 0.0 {
-                Ok(v.clone())
-            } else {
-                bin(crate::lang::ast::Op::Mul, v, &V::Num(1.0 / l))
-            }
-        }
-    }),
+    e("normalize", normalize),
+    e("unit", normalize),
     e("reflect", |_, a| {
         let (i, n) = (a.v3(0, "i")?, a.v3(1, "n")?);
         Ok(V::v3_of(sub(i, scale(n, 2.0 * dot(i, n)))))
@@ -364,6 +355,19 @@ pub fn call(vm: &mut Vm, b: &Builtin, a: &CallArgs) -> R<V> {
     Ok(V::List(Rc::new(List::new(out))))
 }
 
+fn normalize(_: &mut Vm, a: &CallArgs) -> R<V> {
+    match a.want(0, "v")? {
+        V::Quat(q) => Ok(V::Quat(qnorm(*q))),
+        v => {
+            let l = length(a, 0)?;
+            if l == 1.0 || l == 0.0 {
+                Ok(v.clone())
+            } else {
+                bin(crate::lang::ast::Op::Mul, v, &V::Num(1.0 / l))
+            }
+        }
+    }
+}
 fn length(a: &CallArgs, i: usize) -> R<f64> {
     match a.want(i, "v")? {
         V::Vec(n, c) => Ok(c[..*n as usize].iter().map(|x| *x as f64 * *x as f64).sum::<f64>().sqrt()),

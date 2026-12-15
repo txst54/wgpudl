@@ -666,6 +666,7 @@ impl Vm {
                 v
             }
             E::This => self.this.last().map_or(V::Nil, |o| V::Obj(o.clone())),
+            E::Var(n) if &**n == "fragCoord" => return self.err("fragCoord requires a fragment shader"),
             E::Var(n) => self.var(n),
             E::Bin(op, a, b) => {
                 if let (Op::In, E::Range(l, h, inc)) = (op, &**b) {

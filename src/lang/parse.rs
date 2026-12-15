@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 /// Variables the runtime provides.
-pub const VARS: [&str; 12] =
-    ["time", "dt", "now", "frame", "mouse", "width", "height", "key", "pi", "inf", "fps", "tau"];
+pub const VARS: [&str; 13] =
+    ["fragCoord", "time", "dt", "now", "frame", "mouse", "width", "height", "key", "pi", "inf", "fps", "tau"];
 
 struct Frame {
     local_types: HashMap<usize, Type>,
