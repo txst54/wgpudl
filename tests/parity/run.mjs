@@ -12,18 +12,20 @@ const { values: o, positionals: [cmd, name] } = parseArgs({
   options: {
     'url-root': { type: 'string' }, page: { type: 'string' }, only: { type: 'string', multiple: true },
     'load-rafs': { type: 'string' }, threshold: { type: 'string', default: '0.1' },
+    'skip-draws': { type: 'boolean' },
     check: { type: 'boolean' }, headed: { type: 'boolean' }, verbose: { type: 'boolean' },
   },
 });
 const ALL = fs.readdirSync(path.join(HERE, 'scenarios')).filter((f) => f.endsWith('.mjs')).map((f) => path.basename(f, '.mjs')).sort();
 const usage = () => {
   console.error(`usage: run.mjs ref <name>|all [--check]\n       run.mjs port <name> --url-root <dir> [--page index.html] [--load-rafs n]
-options: --only <shot> (repeatable)  --threshold <%=0.1>  --headed  --verbose\nnames: ${ALL.join(' ')}`);
+options: --only <shot> (repeatable)  --threshold <%=0.1>  --skip-draws (cloth port)  --headed  --verbose\nnames: ${ALL.join(' ')}`);
   process.exit(2);
 };
 const names = cmd === 'ref' && name === 'all' ? ALL : [name];
 if (!['ref', 'port'].includes(cmd) || names.some((n) => !ALL.includes(n)) || (cmd === 'port' && !o['url-root'])) usage();
 
+if (o['skip-draws'] && (cmd !== 'port' || name !== 'cloth')) usage();
 if (!Number.isFinite(+o.threshold) || +o.threshold < 0 || +o.threshold > 100) usage();
 if (o['load-rafs'] !== undefined && (!Number.isInteger(+o['load-rafs']) || +o['load-rafs'] < 0)) usage();
 
@@ -45,6 +47,7 @@ try {
     const root = isPort ? path.resolve(o['url-root']) : path.join(PORTS, 'ref', n, 'dist');
     // page/loadRafs in the scenario describe the reference, not a port
     const cfg = isPort ? { ...config, page: 'index.html', loadRafs: 0 } : { ...config };
+    if (o['skip-draws']) cfg.skipDraws = true;
     if (o.page) cfg.page = o.page;
     if (o['load-rafs']) cfg.loadRafs = +o['load-rafs'];
 

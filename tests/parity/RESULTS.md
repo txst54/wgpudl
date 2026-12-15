@@ -1,23 +1,30 @@
-# Prototype comparison
+# Modular app comparison
 
-The five linked revisions pin [the same Rust/Wasm runtime](https://github.com/txst54/wgpudl/tree/5e05c26728c15a6326251c089298e131abaaf3d5). Each has one script, three lines of HTML and a shader directory. There is no per-app JavaScript, Rust or build script. The shared compiler and runtime live in the submodule.
+All five ports run from a three-line HTML file and two to four script modules. There are no separate shader files, per-app builds, JavaScript files or Rust crates. Menger, Minecraft, Skinning and Cloth use script functions for both rendering and computation. The path tracer embeds five GLSL blocks in its script modules.
 
-| App revision | Script + HTML | With comments and blank lines | Shader lines | Within tolerance | Exact RGB | Worst pixels over tolerance |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Menger](https://github.com/txst54/cs354h-menger/tree/d7c978ed3db1277b44e691118f838ce28c1571a9) | 34 | 45 | 80 | 22/22 | 1 | 0.0767% |
-| [Skinning](https://github.com/txst54/cs354h-skinning/tree/7a27a62e944914087e5d5d10994fddc5129cb526) | 63 | 76 | 268 | 39/39 | 11 | 0.0039% |
-| [Path tracer](https://github.com/txst54/webgl-pathtracer/tree/114a638206245b4c73970a09fbafbcf439ed7121) | 36 | 44 | 1,512 | 19/19 | 17 | 0.00021% |
-| [Cloth](https://github.com/txst54/wasm-cloth-sim/tree/a75654faff8bbbcbc399a49dc02109760ea8b740) | 100 | 107 | 136 | 12/12 | 0 | 0.0033% |
-| [Minecraft](https://github.com/txst54/cs354h-minecraft/tree/69f2961917e95d56579366deb5756774304d3c5e) | 50 | 64 | 255 | 4/17 | 3 | 15.8734% |
+| Tested app revision | Before | Now | All physical lines | Embedded GLSL | Within tolerance | Exact RGB | Worst pixels over tolerance |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Menger](https://github.com/txst54/cs354h-menger/tree/708433e2b3fc73280a438025eccb047638379f64) | 90 | 44 | 58 | 0 | 22/22 | 1 | 0.0767% |
+| [Minecraft](https://github.com/txst54/cs354h-minecraft/tree/491db5f591887ff713af910220f6d3eb0dd90687) | 242 | 81 | 96 | 0 | 4/17 | 2 | 15.8734% |
+| [Skinning](https://github.com/txst54/cs354h-skinning/tree/9408a7f5a8de0abcd965c6f696263527956a2838) | 266 | 82 | 98 | 0 | 39/39 | 10 | 0.0039% |
+| [Cloth](https://github.com/txst54/wasm-cloth-sim/tree/017914ae9cd08c3717c059d6eb28378370388776) | 208 | 121 | 131 | 0 | 12/12 | 0 | 0.0033% |
+| [Path tracer](https://github.com/txst54/webgl-pathtracer/tree/f2c89c582b54e88426ec0b85279609d559918926) | 1,279 | 392 | 429 | 345 | 19/19 | 17 | 0.00021% |
+| **Total** | **2,085** | **720** | **812** | **345** | **96/109** | **30** | |
 
-Script + HTML excludes blank and comment-only lines. Shader counts include all lines, including adapted shaders and shared includes. Counts exclude assets, documentation, Git metadata and the submodule. Some lines contain multiple statements.
+The [previous ports](https://github.com/txst54/wgpudl/blob/2065f69/tests/parity/RESULTS.md) provide the baseline. Both counts include HTML and all shader code, excluding blank and comment-only lines. Embedded GLSL is a subset of the new count. Physical lines include comments and whitespace. Some lines contain multiple statements. Assets, Git metadata, documentation, the compiler, [shared skinning math](../../std/skin.gpu) and [BVH traversal](../../std/bvh.glsl) in the runtime submodule are excluded.
 
-## What the checks establish
+To reproduce the counts, run `node tests/parity/loc.mjs path/to/app ...` from the runtime repository. Supply one directory per checkout. The [comparison harness](README.md) explains how to replay captures.
 
-The [harness](README.md) compares the visible canvases under Chromium with SwiftShader, replaying the same clock, random seed and input. A pixel is outside tolerance if any RGB channel differs by more than 2 on a 0–255 scale. A capture passes when at most 0.1% of pixels exceed this limit, with tighter limits on selected thin geometry. Exact RGB requires every pixel to match. DOM text is recorded separately. These results cover the scripted scenarios on this renderer.
+## What changed
 
-- **Menger** uses the original shaders on the app branch. The [46-line single-language version](../../examples/menger.gpu) includes shading and controls and passes 8 of 22 captures. The original course test panel is omitted.
-- **Skinning** covers rig switching, highlighting, poses and thumbnails. The captured HUD text matches.
-- **Path tracer** covers all five rendering modes. The two inexact captures each differ at one pixel.
-- **Cloth** covers the particle demo over 386 frames. The [reference patch](ref-cloth.patch) makes edge order deterministic. The settings panel differs. The worst capture has 68 of 2,073,600 pixels outside tolerance.
-- **Minecraft** matches the first two frames and the final diagonal walk exactly. The capture before crossing the first chunk boundary also passes. The other 13 fail. Small differences in interpolated coordinates change the procedural texture hash, especially when the camera pitches. The worst cases are `orbit-xy` (15.87%) and `walk-d` (14.95%). The port keeps full terrain near the camera and drops buried cubes in distant chunks.
+- **Menger** computes a light vector per vertex and interpolates it into both color functions. Bottom-left raster coordinates bring all 22 captures within tolerance. The original HTML course test panel is omitted.
+- **Minecraft** generates chunks, evaluates procedural materials, draws instances and poses a rig in script. The opening frames match exactly. The captures before crossing the first chunk boundary and at the end of the diagonal walk also pass. Thirteen fail. Floating-point differences in interpolated coordinates change the texture hash, especially in `orbit-xy` (15.87%) and `walk-d` (14.95%). Distant chunks omit buried cubes.
+- **Skinning** shares dual-quaternion transforms with Minecraft. Script functions draw keyframe thumbnails, bones and the floor. All 39 HUD text checks match.
+- **Cloth** simulates 386 frames of the particle demo, including dragging, camera movement and self-collision. The port renders a depth target and samples it for shadows. The [reference patch](ref-cloth.patch) fixes edge order. The settings panel differs. The worst capture has 68 of 2,073,600 pixels outside tolerance.
+- **Path tracer** keeps all five rendering modes. One geometry module provides hit tests and sampling. The reservoir module defines records, packing and reuse. The integrator module connects the passes. The compiler expands `#channel` and `#bvh`. Rendering algorithms inside those blocks still use GLSL syntax. Only the first two MIS captures differ, each by one pixel. All HUD text matches.
+
+## What was tested
+
+The linked revisions use [runtime c2ad605](https://github.com/txst54/wgpudl/tree/c2ad605f5bc56cdc3bceb82d35b119e7d88c52ca). The table covers Chromium with SwiftShader, fixed clocks and scripted inputs. A pixel exceeds tolerance if any RGB channel differs by more than 2 on a 0–255 scale. At most 0.1% of pixels may exceed that limit. Selected thin geometry has stricter limits. Exact RGB requires every pixel to match. DOM text is separate. The Minecraft and Cloth replays skip rasterization between captures while continuing input and simulation. The path tracer retains every frame for temporal reuse.
+
+The app branches subsequently pinned [runtime a43fbf4](https://github.com/txst54/wgpudl/tree/a43fbf4168cc53ac3cf919ce1e9334c284600365) with the same app sources. That build adds script records, frame history, local shader includes and automatic mixed draw orientation. It was checked on the opening frame of the four script-only ports and on all 19 path tracer captures at 96 × 72 against the previous port. The small replay is separate from the full-resolution reference measurements above.

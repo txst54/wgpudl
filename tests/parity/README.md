@@ -11,6 +11,8 @@ the npm dependencies and a checkout of that port with its submodule.
     (cd tests/parity && npx playwright install chromium)
     node tests/parity/examples.mjs
     node tests/parity/run.mjs port menger --url-root ../cs354h-menger
+    node tests/parity/run.mjs port cloth --url-root ../wasm-cloth-sim --skip-draws
+    node tests/parity/loc.mjs ../cs354h-menger ../wasm-cloth-sim
 
 For rebuilding references, put pristine clones under `../wgpudl-ports`
 or set `PARITY_PORTS` to their parent. The original revisions are listed below.
@@ -37,6 +39,11 @@ shown but never fail. `--only <shot>` (repeatable) replays the scenario up to th
 `--verbose` prints all console output, `--headed` shows the browser, `--load-rafs n` runs
 n frames on the frozen clock first, for apps that await frames while loading.
 `node contact.mjs <dir> <out.png>` makes a contact sheet.
+
+The cloth port supports `--skip-draws` for the [published comparison](RESULTS.md).
+This skips rasterization on uncaptured frames. Simulation, input and GPU
+readbacks still run. Minecraft does this automatically. Temporal renderers
+such as the path tracer must render the intervening frames.
 
 Use `--check` on a port to require pixel-exact RGB output. The default
 threshold allows small rasterization differences. Text is reported separately.
