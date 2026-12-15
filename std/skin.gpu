@@ -1,0 +1,21 @@
+// Dual quaternion skinning for a rig with up to four influences per vertex.
+fn rotateBy(q, p) = p + 2 * cross(cross(p, q.xyz) - q.w * p, q.xyz)
+fn skin(rigged, offset = (0, 0, 0))
+  let m = rigged.mesh, joints = rigged.position, rotations = rigged.rotation
+  let bind = fill(m.count, vec3(0)), points = fill(m.count, vec3(0)), normals = fill(m.count, vec3(0))
+  gpu for i in m.count
+    let w = m.skinWeights[i]
+    bind[i] = w.x * m.v0[i] + w.y * m.v1[i] + w.z * m.v2[i] + w.w * m.v3[i]
+  gpu for i in m.count
+    let ids = m.skinIndices[i], weights = m.skinWeights[i], real = vec4(0), dual = vec4(0)
+    for k in 4
+      let j = ids[k], q = rotations[j], t = joints[j] + offset
+      if dot(q, rotations[ids.x]) < 0: q = -q
+      real += q * weights[k]
+      dual += .5 * (q.w * t + cross(t, q.xyz), -dot(t, q.xyz)) * weights[k]
+    let mag = length(real)
+    real /= mag; dual /= mag
+    let p = bind[i], shift = 2 * (cross(real.xyz, dual.xyz) + real.w * dual.xyz - dual.w * real.xyz)
+    points[i] = p + 2 * cross(real.xyz, cross(real.xyz, p) + real.w * p) + shift
+    normals[i] = normalize(rotateBy(real, m.normal[i]))
+  return mesh(points, normal: normals, uv: m.uv)

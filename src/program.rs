@@ -143,6 +143,14 @@ impl Program {
                 Stage::Compute => p.compute = Some(m),
             }
         }
+        // Composite script values (for example #bvh) flatten to separate GLSL bindings.
+        // Pair samplers first, while slots still have their full shader names.
+        for slot in &mut p.slots {
+            if let Some((owner, member)) = slot.name.strip_prefix("wdl_field_").and_then(|n| n.rsplit_once('_')) {
+                slot.parent = Some(owner.to_string());
+                slot.name = member.to_string();
+            }
+        }
         Ok(p)
     }
     fn add(&mut self, name: &str, parent: Option<&String>, place: Place) {
@@ -206,7 +214,10 @@ pub fn load(
             continue;
         }
         if let Some(src) = if inline { Some(full.to_string()) } else { try_file(".glsl") } {
-            let (v, f) = split_stages(&src);
+            let (v, mut f) = split_stages(&src);
+            if let Some(entry) = entry {
+                select_fragment(&mut f, entry)?;
+            }
             if vs.is_none() {
                 vs = v.map(|v| (n.to_string(), v))
             }

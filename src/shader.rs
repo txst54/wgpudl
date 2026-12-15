@@ -3,6 +3,7 @@
 //! WebGL-era GLSL needs three things WebGPU lacks: loose uniforms (packed into one uniform block per
 //! stage), combined samplers (split into texture + sampler) and GL clip space (patched in `main`).
 use std::collections::{HashMap, HashSet};
+mod channels;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Stage {
@@ -161,6 +162,18 @@ pub fn split_stages(src: &str) -> (Option<String>, Option<String>) {
         }
     }
     (v, f)
+}
+
+/// Select a no-argument GLSL fragment function as this pass's entry. Keep the shared vertex stage.
+pub fn select_fragment(fragment: &mut Option<String>, entry: &str) -> Result<(), String> {
+    if !channels::ident(entry) {
+        return Err(format!("invalid GLSL fragment entry `{entry}`"));
+    }
+    let src = fragment.as_mut().ok_or_else(|| format!("missing #fragment for `{entry}`"))?;
+    if entry != "main" {
+        src.push_str(&format!("\nvoid main() {{ {entry}(); }}\n"));
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- GLSL ES -> naga's GLSL
@@ -461,7 +474,10 @@ pub fn modernise(src: &str, stage: Stage, varyings: &mut HashMap<String, u32>) -
     let body = zero_locals(&reachable(&body));
     let toks = tokens(&body);
     let used: HashSet<&str> = toks.iter().copied().collect();
-    decls.retain(|d| used.contains(d.name.as_str()) || d.storage != "uniform" && d.storage != "attr");
+    decls.retain(|d| {
+        used.contains(d.name.as_str())
+            || !matches!(d.storage, "uniform" | "attr") && !d.name.starts_with("out_wdl_channel_")
+    });
     let mut seen = HashSet::new();
     decls.retain(|d| seen.insert(d.name.clone()));
     if used.contains("gl_FragColor") {
@@ -587,6 +603,16 @@ pub fn modernise(src: &str, stage: Stage, varyings: &mut HashMap<String, u32>) -
 // ---------------------------------------------------------------- compile + reflect
 
 pub fn compile_glsl(src: &str, stage: Stage, varyings: &mut HashMap<String, u32>) -> Result<Module, String> {
+    let expanded;
+    let src = if src.contains("#channel") || src.contains("#bvh") {
+        if stage != Stage::Fragment {
+            return Err("#channel and #bvh require a fragment stage".into());
+        }
+        expanded = channels::expand(src)?;
+        expanded.as_str()
+    } else {
+        src
+    };
     let text = modernise(src, stage, varyings);
     let ns = match stage {
         Stage::Vertex => naga::ShaderStage::Vertex,

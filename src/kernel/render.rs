@@ -4,21 +4,25 @@ use super::*;
 pub struct Render {
     pub wgsl: String,
     pub inputs: Vec<Input>,
-    pub textures: Vec<Place>,
+    pub textures: Vec<(Place, bool)>,
 }
 
 #[derive(Debug)]
 pub struct Options {
     pub camera: bool,
     pub bottom_left: bool,
+    pub depth_only: bool,
+    pub flat: BTreeSet<String>,
 }
 
 pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], options: &Options, get: Get) -> R<Render> {
     let mut g = generator(get, HashSet::new());
     g.textures = Some(vec![]);
     let (vertex, fragment) = match stages {
-        [f] => (None, f),
-        [v, f] => (Some(v), f),
+        [v] if options.depth_only => (Some(v), None),
+        _ if options.depth_only => return err("a depth target needs just one vertex function"),
+        [f] => (None, Some(f)),
+        [v, f] => (Some(v), Some(f)),
         _ => return err("draw with one color function or a vertex function and a color function"),
     };
     let attr = |name: &str| {
@@ -34,9 +38,14 @@ pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], options: &Options, g
         for (n, _) in &f.params {
             let i = attr(n)?;
             needed.insert(i);
-            if Rc::ptr_eq(f, fragment) {
+            if fragment.is_some_and(|d| Rc::ptr_eq(f, d)) {
                 vary.insert(i);
             }
+        }
+    }
+    for name in &options.flat {
+        if !vary.contains(&attr(name)?) {
+            return err(format!("flat attribute `{name}` must be a color function parameter"));
         }
     }
     for _ in 0..40 {
@@ -65,20 +74,25 @@ pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], options: &Options, g
             T::V(4) => "point",
             _ => return err("vertex functions return a vec2, vec3 or clip-space vec4"),
         };
-        let args = fragment
-            .params
-            .iter()
-            .map(|(n, _)| {
-                let i = attr(n)?;
-                Ok(x(format!("v.p{i}"), attrs[i].1))
-            })
-            .collect::<R<Vec<_>>>()?;
-        let color = g.invoke(fragment, args, Some(stages.len() - 1))?;
-        let rgba = match color.t {
-            T::V(4) => color.s,
-            T::V(3) => format!("vec4f({},1.0)", color.s),
-            T::F | T::I => format!("vec4f(vec3f({}),1.0)", color.to(T::F)?),
-            _ => return err("color functions return a number, RGB or RGBA"),
+        let fs = if let Some(fragment) = fragment {
+            let args = fragment
+                .params
+                .iter()
+                .map(|(n, _)| {
+                    let i = attr(n)?;
+                    Ok(x(format!("v.p{i}"), attrs[i].1))
+                })
+                .collect::<R<Vec<_>>>()?;
+            let color = g.invoke(fragment, args, Some(stages.len() - 1))?;
+            let rgba = match color.t {
+                T::V(4) => color.s,
+                T::V(3) => format!("vec4f({},1.0)", color.s),
+                T::F | T::I => format!("vec4f(vec3f({}),1.0)", color.to(T::F)?),
+                _ => return err("color functions return a number, RGB or RGBA"),
+            };
+            format!("@fragment fn fs(v:Raster)->@location(0) vec4f {{return {rgba};}}\n")
+        } else {
+            String::new()
         };
         if g.changed {
             continue;
@@ -111,8 +125,13 @@ pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], options: &Options, g
             binding += 1;
         }
         let textures = g.textures.take().unwrap();
-        for i in 0..textures.len() {
-            src+=&format!("@group(0) @binding({binding}) var img{i}:texture_2d<f32>;\n@group(0) @binding({}) var img{i}_smp:sampler;\n",binding+1);
+        for (i, (_, compare)) in textures.iter().enumerate() {
+            let (tex, sampler) =
+                if *compare { ("texture_depth_2d", "sampler_comparison") } else { ("texture_2d<f32>", "sampler") };
+            src += &format!(
+                "@group(0) @binding({binding}) var img{i}:{tex};\n@group(0) @binding({}) var img{i}_smp:{sampler};\n",
+                binding + 1
+            );
             binding += 2;
         }
         for f in g.fns.iter().flatten() {
@@ -127,6 +146,9 @@ pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], options: &Options, g
         src += "struct Raster { @builtin(position) clip: vec4f, ";
         let mut assignments = String::new();
         for (j, &i) in vary.iter().enumerate() {
+            if options.flat.contains(&attrs[i].0) {
+                src += "@interpolate(flat) ";
+            }
             src += &format!("@location({j}) p{i}: {}, ", wgsl(attrs[i].1));
             if !options.bottom_left && attrs[i].0 == "uv" && attrs[pos].1 == T::V(2) {
                 assignments += &format!("out.p{i}=vec2f(a_uv.x,1.0-a_uv.y);\n");
@@ -137,7 +159,7 @@ pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], options: &Options, g
         if options.bottom_left {
             assignments += "out.clip.y = -out.clip.y;\n";
         }
-        src+=&format!("}}\n@vertex fn vs({params})->Raster {{ var out:Raster; let point={}; out.clip={clip}; {assignments}return out; }}\n@fragment fn fs(v:Raster)->@location(0) vec4f {{return {rgba};}}\n",point.s);
+        src+=&format!("}}\n@vertex fn vs({params})->Raster {{ var out:Raster; let point={}; out.clip={clip}; {assignments}return out; }}\n{fs}",point.s);
         return Ok(Render { wgsl: src, inputs: g.inputs, textures });
     }
     err("could not infer render function types")

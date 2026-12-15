@@ -172,7 +172,7 @@ type Get<'a> = &'a mut dyn FnMut(&Place) -> R<(V, T)>;
 
 struct Gen<'a> {
     get: Get<'a>,
-    textures: Option<Vec<Place>>,
+    textures: Option<Vec<(Place, bool)>>,
     stage: Option<usize>,
     captures: HashMap<(usize, usize), usize>,
     inputs: Vec<Input>,
@@ -1061,17 +1061,26 @@ impl Gen<'_> {
 
     fn builtin(&mut self, n: &str, a: &Args) -> R<X> {
         if n == "sample" {
-            let [image, uv] = &a.pos[..] else { return err("sample takes an image or pass function and a vec2") };
+            let (image, uv, reference) = match &a.pos[..] {
+                [image, uv] => (image, uv, None),
+                [image, uv, z] => (image, uv, Some(z)),
+                _ => return err("sample takes an image or pass function, a vec2 and optionally a depth reference"),
+            };
             let Some(place) = self.place(image) else { return err("sample needs a named image or function") };
             let Some(textures) = self.textures.as_mut() else { return err("sample is available in render functions") };
-            let i = match textures.iter().position(|p| *p == place) {
+            let texture = (place, reference.is_some());
+            let i = match textures.iter().position(|p| *p == texture) {
                 Some(i) => i,
                 None => {
-                    textures.push(place);
+                    textures.push(texture);
                     textures.len() - 1
                 }
             };
             let uv = self.expr(uv)?.to(T::V(2))?;
+            if let Some(z) = reference {
+                let z = self.expr(z)?.to(T::F)?;
+                return Ok(x(format!("textureSampleCompareLevel(img{i}, img{i}_smp, {uv}, {z})"), T::F));
+            }
             return Ok(x(format!("textureSampleLevel(img{i}, img{i}_smp, {uv}, 0.0)"), T::V(4)));
         }
         if n == "len" {

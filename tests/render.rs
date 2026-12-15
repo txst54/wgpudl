@@ -39,3 +39,29 @@ fn local_render_functions() {
     check("class Ink(tint)\n  fn paint(uv) = tint * uv.x\nlet ink = Ink((1,0,0))\ndraw screen with ink.paint\n")
         .unwrap();
 }
+
+#[test]
+fn instancing_flat_color_and_shadow_mapping() {
+    check(
+        r#"
+let block = box(), shadow = target(64,64,"depth")
+let shifts = [(-1,0,0),(1,0,0)]
+fn place(pos, offset) = pos + offset
+fn paint(uv, color) = color * sample(shadow, uv, .5)
+draw block with place to shadow, offset: shifts
+draw block with place, paint, offset: shifts, color: (1,0,0), flat: "color"
+"#,
+    )
+    .unwrap();
+    for (script, expected) in [
+        (
+            "let image = target(8,8,depth:false)\nfn shade(uv) = sample(image,uv,.2)\ndraw screen with shade\n",
+            "with depth",
+        ),
+        ("let image = target(8,8,\"depth\")\nfn shade(uv) = sample(image,uv)\ndraw screen with shade\n", "depth-only"),
+        ("fn shade(uv) = uv.x\ndraw screen with shade, flat: \"missing\"\n", "missing"),
+    ] {
+        let e = check(script).unwrap_err();
+        assert!(e.msg.contains(expected), "{e:?}");
+    }
+}

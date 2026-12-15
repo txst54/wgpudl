@@ -56,7 +56,7 @@ impl Vm {
             })
             .collect::<R<Vec<_>>>()?;
         let screen = matches!(what,V::Str(s) if &**s=="screen");
-        let attrs = if screen {
+        let mut attrs = if screen {
             vec![("pos".into(), T::V(2)), ("uv".into(), T::V(2))]
         } else {
             let mesh = what.downcast::<Mesh>().ok_or_else(|| error("render functions need a mesh or screen"))?;
@@ -78,7 +78,56 @@ impl Vm {
             }
             attrs
         };
-        let options = Options { camera: !screen && self.host.camera.is_some(), bottom_left: self.host.bottom_left };
+        let mut flat = std::collections::BTreeSet::new();
+        for (name, data) in named {
+            if &**name == "flat" {
+                let mut add = |value: &V| match value {
+                    V::Str(n) => {
+                        flat.insert(canonical(n));
+                        Ok(())
+                    }
+                    _ => Err(error("flat takes an attribute name or a list of names")),
+                };
+                match data {
+                    V::List(l) => {
+                        for v in l.data.borrow().iter() {
+                            add(&v)?;
+                        }
+                    }
+                    _ => add(data)?,
+                }
+                continue;
+            }
+            // Extra attributes in a draw may be per-instance arrays or constant values.
+            let key = canonical(name);
+            if !defs.iter().any(|f| f.params.iter().any(|(n, _)| canonical(n) == key)) {
+                continue;
+            }
+            let t = match data {
+                V::List(l) => {
+                    let a = l.data.borrow();
+                    if a.len() == 0 {
+                        return Ok(());
+                    }
+                    loops::ty(&a.get(0))
+                }
+                value => loops::ty(value),
+            };
+            if !matches!(t, T::F | T::V(_)) || !key.bytes().all(|c| c.is_ascii_alphanumeric()) {
+                return self.err(format!("invalid draw attribute `{name}`"));
+            }
+            if let Some(a) = attrs.iter_mut().find(|a| a.0 == key) {
+                a.1 = t;
+            } else {
+                attrs.push((key, t));
+            }
+        }
+        let options = Options {
+            camera: !screen && self.host.camera.is_some(),
+            bottom_left: self.host.bottom_left,
+            depth_only: to.and_then(|v| v.downcast::<TargetSpec>()).is_some_and(|t| t.depth && t.formats.is_empty()),
+            flat,
+        };
         let ids: Vec<_> = defs.iter().map(|d| Rc::as_ptr(d) as usize).collect();
         let id = *ids.last().ok_or_else(|| error("missing color function"))?;
         if !graph.active.insert(id) {
@@ -121,8 +170,15 @@ impl Vm {
             }
         };
         let mut textures = vec![];
-        for p in &shader.textures {
+        for (p, compare) in &shader.textures {
             let v = self.stage_capture(p, fp, with)?;
+            let target = v.downcast::<TargetSpec>();
+            if *compare && !target.is_some_and(|t| t.depth) {
+                return self.err("sample(image, uv, z) needs a target with depth");
+            }
+            if !compare && target.is_some_and(|t| t.formats.is_empty()) {
+                return self.err("sample a depth-only target with sample(image, uv, z)");
+            }
             if let V::Fn(c) = &v {
                 let child = Rc::as_ptr(c) as usize;
                 if let Some((_, image)) = graph.done.get(&child) {
@@ -161,7 +217,10 @@ impl Vm {
             .slots
             .iter()
             .map(|s| match s.places[0] {
-                Place::Attr { .. } | Place::Sampler { .. } => V::Nil,
+                Place::Attr { .. } => {
+                    named.iter().find(|(n, _)| canonical(n) == canonical(&s.name)).map_or(V::Nil, |(_, v)| v.clone())
+                }
+                Place::Sampler { .. } => V::Nil,
                 Place::Texture { .. } => textures[s.name[3..].parse::<usize>().unwrap()].clone(),
                 _ if s.name == "viewProj" => V::Nil,
                 _ => captures[s.name[1..].parse::<usize>().unwrap()].clone(),
