@@ -177,4 +177,6 @@ pub struct Program {
     pub strings: Vec<String>,
     /// The ones used as shader names.
     pub shaders: Vec<String>,
+    pub shader_scopes: std::collections::HashMap<String, String>,
+    pub embedded: std::collections::HashMap<String, String>,
 }

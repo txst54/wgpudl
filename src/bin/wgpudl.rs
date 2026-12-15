@@ -1,9 +1,8 @@
 //! Headless frame capture for sketches using local shader and data files.
 use std::{fs, path::Path, rc::Rc};
 use wgpudl::{
-    builtins,
     gpu::{self, Gpu},
-    lang::{parse::parse, Error},
+    lang::{modules, Error},
     vm::Vm,
 };
 
@@ -24,8 +23,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let dir = Path::new(&name).parent().unwrap();
     let src = fs::read_to_string(&name)?;
-    let fail = |e: Error| e.render(&name, &src);
-    let mut vm = Vm::new(parse(&src, &builtins::find).map_err(fail)?);
+    let (prog, sources) = modules::link(&name, &src, &|p| fs::read_to_string(dir.join(p)).ok())?;
+    let fail = |e: Error| sources.render(e);
+    let mut vm = Vm::new(prog);
     fn load(dir: &Path, path: &Path, vm: &mut Vm) -> std::io::Result<()> {
         for entry in fs::read_dir(path)? {
             let entry = entry?;
@@ -41,8 +41,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if dir.join("shaders").is_dir() {
         load(dir, &dir.join("shaders"), &mut vm)?
     }
-    for raw in &vm.prog.strings {
-        let s = raw.split_once(':').filter(|(path, _)| path.ends_with(".wgsl")).map_or(raw.as_str(), |(path, _)| path);
+    for raw in vm.prog.strings.iter().chain(&vm.prog.shaders) {
+        let s = raw
+            .split_once(':')
+            .filter(|(path, _)| path.ends_with(".wgsl") || path.ends_with(".glsl"))
+            .map_or(raw.as_str(), |(path, _)| path);
         if s.contains('.') && !s.contains('\n') && dir.join(s).is_file() {
             vm.host.files.insert(s.to_string(), Rc::new(fs::read(dir.join(s))?));
         }

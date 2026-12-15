@@ -1,6 +1,6 @@
 //! The browser side: one `App` per canvas, driven by `web/wgpudl.js`.
 use crate::gpu::{self, Gpu};
-use crate::lang::{parse::parse, Error};
+use crate::lang::{modules, Error};
 use crate::value::*;
 use crate::vm::Vm;
 use std::rc::Rc;
@@ -9,7 +9,7 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 pub struct App {
     vm: Vm,
-    src: String,
+    sources: modules::Sources,
     name: String,
     surface: Option<(wgpu::Surface<'static>, wgpu::SurfaceConfiguration)>,
     start: f64,
@@ -27,8 +27,19 @@ impl App {
     /// Parse a script. Nothing runs yet: the page first loads what `wants` lists.
     #[wasm_bindgen(constructor)]
     pub fn new(name: String, src: String) -> Result<App, String> {
-        let prog = parse(&src, &crate::builtins::find).map_err(|e| e.render(&name, &src))?;
-        Ok(App { vm: Vm::new(prog), src, name, surface: None, start: 0.0, last: 0.0, canvas: None })
+        Self::link(name, src, "{}")
+    }
+    pub fn imports(path: &str, src: &str) -> Result<String, String> {
+        Ok(modules::imports(path, src)?.join("\n"))
+    }
+    pub fn link(name: String, src: String, files: &str) -> Result<App, String> {
+        let files: std::collections::HashMap<String, String> =
+            serde_json::from_str(files).map_err(|e| e.to_string())?;
+        let (prog, sources) = modules::link(&name, &src, &|p| files.get(p).cloned())?;
+        Ok(App { vm: Vm::new(prog), sources, name, surface: None, start: 0., last: 0., canvas: None })
+    }
+    pub fn embedded(&self, path: &str) -> Option<String> {
+        self.vm.prog.embedded.get(path).cloned()
     }
     /// Shader names the script mentions, one per line.
     pub fn shaders(&self) -> String {
@@ -64,7 +75,7 @@ impl App {
     }
 
     fn fail(&self, e: Error) -> String {
-        e.render(&self.name, &self.src)
+        self.sources.render(e)
     }
 
     /// Run the top level of the script, then bring up WebGPU on the canvas.

@@ -78,6 +78,10 @@ impl Vm {
         }
         let names: HashMap<_, _> = prog.globals.iter().cloned().enumerate().map(|(i, n)| (n, i)).collect();
         let canon = prog.globals.iter().enumerate().map(|(i, n)| (canonical(n), i)).collect();
+        let mut host = Host::default();
+        for (path, src) in &prog.embedded {
+            host.files.insert(path.clone(), Rc::new(src.as_bytes().to_vec()));
+        }
         Vm {
             loops: Default::default(),
             shaders: Default::default(),
@@ -94,7 +98,7 @@ impl Vm {
             depth: 0,
             names,
             canon,
-            host: Host::default(),
+            host,
             gpu: None,
             line: 0,
             callbacks: vec![],
@@ -177,7 +181,7 @@ impl Vm {
 
     /// Look a shader-side name up in script scope: exact name first, then ignoring `u`/`a`/`m` prefixes, case and `_`.
     /// `write` means the GPU is about to change the value, so anyone else holding the list gets to keep the old contents.
-    pub fn lookup(&mut self, name: &str, scope: &[(Name, usize)], fp: usize, write: bool) -> R<Option<V>> {
+    fn lookup(&mut self, ns: &str, name: &str, scope: &[(Name, usize)], fp: usize, write: bool) -> R<Option<V>> {
         let c = canonical(name);
         let take = |v: &mut V| {
             if let (true, V::List(l)) = (write, &mut *v) {
@@ -195,7 +199,18 @@ impl Vm {
                     return Ok(Some(take(&mut o.fields.borrow_mut()[i])));
                 }
             }
-            let g = if exact { self.names.get(name) } else { self.canon.get(&c) }.copied();
+            let g = if ns.is_empty() {
+                if exact {
+                    self.names.get(name)
+                } else {
+                    self.canon.get(&c)
+                }
+            } else if exact {
+                self.names.get(format!("{ns}{name}").as_str())
+            } else {
+                self.canon.get(&format!("{}{c}", canonical(ns)))
+            }
+            .copied();
             if let Some(g) = g {
                 let v = if self.derived.contains_key(&g) { self.derive(g)? } else { take(&mut self.globals[g]) };
                 if !matches!(v, V::Fn(_) | V::Class(_)) {
@@ -1132,6 +1147,8 @@ impl Vm {
                 })
                 .map(|x| x.1.clone())
         };
+        let title = &gpu.programs[program].name;
+        let ns = self.prog.shader_scopes.get(title.split(':').next().unwrap_or(title)).cloned().unwrap_or_default();
         let wants = gpu.programs[program].slots.clone();
         let mut out = Vec::with_capacity(wants.len());
         for s in wants.iter() {
@@ -1143,17 +1160,17 @@ impl Vm {
                 match &s.places[0] {
                     Place::Attr { .. } => None,
                     Place::Texture { .. } if gpu.is_wired(&s.name) => None,
-                    Place::Storage { writable: true, .. } => self.lookup(&s.name, scope, fp, true)?,
+                    Place::Storage { writable: true, .. } => self.lookup(&ns, &s.name, scope, fp, true)?,
                     _ => {
                         let whole = match &s.parent {
                             Some(p) => given(p)
-                                .or(self.lookup(p, scope, fp, false)?)
+                                .or(self.lookup(&ns, p, scope, fp, false)?)
                                 .and_then(|v| crate::gpu::field(&v, &s.name)),
                             None => None,
                         };
                         match whole {
                             Some(v) => Some(v),
-                            None => self.lookup(&s.name, scope, fp, false)?,
+                            None => self.lookup(&ns, &s.name, scope, fp, false)?,
                         }
                     }
                 }

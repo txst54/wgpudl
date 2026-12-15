@@ -36,6 +36,8 @@ impl Frame {
 }
 
 pub struct Parser<'a> {
+    sources: &'a super::modules::Sources,
+    ns: String,
     t: Vec<(T, usize)>,
     i: usize,
     frames: Vec<Frame>,
@@ -46,8 +48,16 @@ pub struct Parser<'a> {
 }
 
 pub fn parse(src: &str, builtin: &dyn Fn(&str) -> Option<V>) -> R<Program> {
-    let t = lex(src)?;
+    tokens(lex(src)?, builtin, &Default::default())
+}
+pub(super) fn tokens(
+    t: Vec<(T, usize)>,
+    builtin: &dyn Fn(&str) -> Option<V>,
+    sources: &super::modules::Sources,
+) -> R<Program> {
     let mut p = Parser {
+        sources,
+        ns: String::new(),
         t,
         i: 0,
         frames: vec![Frame::new(None)],
@@ -59,6 +69,7 @@ pub fn parse(src: &str, builtin: &dyn Fn(&str) -> Option<V>) -> R<Program> {
     p.prescan();
     let mut body = vec![];
     while *p.peek() != T::End {
+        p.ns = sources.scope(p.line()).into();
         p.top(&mut body)?
     }
     let slots = p.frames[0].slots;
@@ -170,6 +181,7 @@ impl Parser<'_> {
                     continue;
                 }
                 T::Id(w) if depth == 0 && bol => {
+                    self.ns = self.sources.scope(self.t[k].1).into();
                     let name = |j: usize| match self.t.get(j) {
                         Some((T::Id(n), _)) => Some(n.clone()),
                         _ => None,
@@ -226,6 +238,8 @@ impl Parser<'_> {
         }
     }
     fn global(&mut self, n: &str, derived: bool) -> usize {
+        let name = format!("{}{n}", self.ns);
+        let n = name.as_str();
         let k = self.globals.len();
         let g = *self.globals.entry(n.into()).or_insert_with(|| {
             self.prog.globals.push(n.into());
@@ -492,7 +506,15 @@ impl Parser<'_> {
         if n == "self" {
             return Ok(E::This);
         }
-        if let Some((g, d)) = self.globals.get(n) {
+        let mut full = format!("{}{n}", self.ns);
+        while self.sources.aliases.contains(&format!("{full}.")) && self.op(".") {
+            full.push('.');
+            full.push_str(&self.ident()?);
+        }
+        if let Some(path) = self.sources.shaders.get(&full) {
+            return Ok(E::Lit(V::str(path)));
+        }
+        if let Some((g, d)) = self.globals.get(&full) {
             return Ok(if *d { E::Derived(*g) } else { E::Global(*g) });
         }
         if VARS.contains(&n) {
@@ -671,7 +693,7 @@ impl Parser<'_> {
             _ => {}
         }
         if let (T::Id(n), T::Op(":=")) = (self.peek().clone(), self.at(1)) {
-            let Some((g, true)) = self.globals.get(&n).copied() else {
+            let Some((g, true)) = self.globals.get(&format!("{}{n}", self.ns)).copied() else {
                 return self.err("`:=` (derived values) only works at the top level");
             };
             self.i += 2;
@@ -761,7 +783,7 @@ impl Parser<'_> {
     fn draw(&mut self, draw: bool) -> R<Rc<DrawSt>> {
         let line = self.line();
         self.i += 1;
-        let what = self.expr()?;
+        let mut what = self.expr()?;
         let (mut with, mut to, mut named) = (vec![], None, vec![]);
         loop {
             if self.word("with") || self.word("over") {
@@ -787,9 +809,9 @@ impl Parser<'_> {
             return Err(Error::new(line, "`draw` needs shaders: draw mesh with \"shader\""));
         }
         if draw {
-            self.note_shaders(with.iter())
+            self.note_shaders(with.iter_mut())
         } else {
-            self.note_shaders([&what].into_iter())
+            self.note_shaders([&mut what].into_iter())
         }
         let scope = self.frames.last().unwrap().scopes.iter().flatten().cloned().collect();
         Ok(Rc::new(DrawSt { what, with, to, named, scope, line }))
@@ -1163,19 +1185,21 @@ impl Parser<'_> {
     }
 
     /// Remember string literals used as shader names.
-    fn note_shaders<'e>(&mut self, v: impl Iterator<Item = &'e E>) {
-        fn walk(e: &E, out: &mut Vec<String>) {
-            match e {
-                E::Lit(V::Str(s)) if !s.contains('\n') && !out.iter().any(|x| x == &**s) => out.push(s.to_string()),
-                E::If(_, a, b) => {
-                    walk(a, out);
-                    walk(b, out)
-                }
-                _ => {}
-            }
-        }
+    fn note_shaders<'e>(&mut self, v: impl Iterator<Item = &'e mut E>) {
         for e in v {
-            walk(e, &mut self.prog.shaders)
+            match e {
+                E::Lit(V::Str(s)) if !s.contains('\n') => {
+                    let (name, suffix) = s.split_once(':').map_or((&**s, String::new()), |(n, e)| (n, format!(":{e}")));
+                    if let Some(file) = self.sources.shaders.get(&format!("{}{name}", self.ns)) {
+                        *s = format!("{file}{suffix}").into();
+                    }
+                    if !self.prog.shaders.iter().any(|x| x == &**s) {
+                        self.prog.shaders.push(s.to_string());
+                    }
+                }
+                E::If(_, a, b) => self.note_shaders([&mut **a, &mut **b].into_iter()),
+                _ => (),
+            }
         }
     }
 
@@ -1197,7 +1221,7 @@ impl Parser<'_> {
             if self.op("(") {
                 p.named = self.args()?.named
             }
-            self.note_shaders(p.with.iter());
+            self.note_shaders(p.with.iter_mut());
             v.push(p);
             if !self.op("->") {
                 return Ok(E::Passes(v));

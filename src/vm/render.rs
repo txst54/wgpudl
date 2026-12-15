@@ -78,6 +78,26 @@ impl Vm {
             }
             attrs
         };
+        let depth_only = to.and_then(|v| v.downcast::<TargetSpec>()).is_some_and(|t| t.depth && t.formats.is_empty());
+        // A color parameter can name a top-level function of vertex attributes.
+        // Explicit draw inputs and mesh data take precedence over a function.
+        let mut computed = vec![];
+        let color = defs.last().filter(|_| !depth_only);
+        if let Some((slot, color)) = self.prog.fns.iter().find(|(_, f)| color.is_some_and(|c| Rc::ptr_eq(c, f))) {
+            let namespace = |slot: usize| self.prog.globals[slot].rsplit_once('.').map(|(ns, _)| ns);
+            let scope = namespace(*slot);
+            for (name, _) in &color.params {
+                let key = canonical(name);
+                if attrs.iter().any(|(n, _)| *n == key) || named.iter().any(|(n, _)| canonical(n) == key) {
+                    continue;
+                }
+                if let Some((_, f)) =
+                    self.prog.fns.iter().find(|(slot, f)| f.name == *name && namespace(*slot) == scope)
+                {
+                    computed.push(f.clone());
+                }
+            }
+        }
         let mut flat = std::collections::BTreeSet::new();
         for (name, data) in named {
             if &**name == "flat" {
@@ -100,7 +120,7 @@ impl Vm {
             }
             // Extra attributes in a draw may be per-instance arrays or constant values.
             let key = canonical(name);
-            if !defs.iter().any(|f| f.params.iter().any(|(n, _)| canonical(n) == key)) {
+            if !defs.iter().chain(&computed).any(|f| f.params.iter().any(|(n, _)| canonical(n) == key)) {
                 continue;
             }
             let t = match data {
@@ -125,7 +145,7 @@ impl Vm {
         let options = Options {
             camera: !screen && self.host.camera.is_some(),
             bottom_left: self.host.bottom_left,
-            depth_only: to.and_then(|v| v.downcast::<TargetSpec>()).is_some_and(|t| t.depth && t.formats.is_empty()),
+            depth_only,
             flat,
         };
         let ids: Vec<_> = defs.iter().map(|d| Rc::as_ptr(d) as usize).collect();
@@ -156,7 +176,7 @@ impl Vm {
         let shader = match cached {
             Some(s) => s,
             None => {
-                let s = Rc::new(compile(&defs, &attrs, &options, &mut |p| {
+                let s = Rc::new(compile(&defs, &attrs, &computed, &options, &mut |p| {
                     let v = self.stage_capture(p, fp, with)?;
                     let t = loops::ty(&v);
                     Ok((v, t))

@@ -65,3 +65,34 @@ draw block with place, paint, offset: shifts, color: (1,0,0), flat: "color"
         assert!(e.msg.contains(expected), "{e:?}");
     }
 }
+
+#[test]
+fn computed_varyings() {
+    check(
+        r#"
+let light = (1, 2, 3)
+fn lightDir(pos, offset) = light - pos - offset
+fn normal(missing) = missing
+fn shade(lightDir, normal) = dot(normalize(lightDir), normal.xyz)
+draw box() with shade, offset: (0,0,1), flat: "lightDir"
+draw box() with shade, lightDir: (1,0,0)
+"#,
+    )
+    .unwrap();
+    let e = check("fn value(pos) = pos.x > 0\nfn shade(value) = value\ndraw screen with shade\n").unwrap_err();
+    assert!(e.msg.contains("varying `value`"), "{e:?}");
+}
+
+#[test]
+fn computed_varyings_are_scoped_to_the_color_module() {
+    let main = "import a from \"a.gpu\"\nimport b from \"b.gpu\"\ndraw screen with a.shade\ndraw box() with b.shade\n";
+    let (prog, _) = wgpudl::lang::modules::link("entry.gpu", main, &|name| match name {
+        "a.gpu" => Some("fn light(uv) = uv.x\nfn shade(light) = light\n".into()),
+        "b.gpu" => Some("fn light(normal) = normal.xyz\nfn shade(light) = light.x\n".into()),
+        _ => None,
+    })
+    .unwrap();
+    let mut vm = Vm::new(prog);
+    vm.main().unwrap();
+    vm.run(&vm.prog.frame.clone().unwrap()).unwrap();
+}

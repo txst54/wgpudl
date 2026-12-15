@@ -14,11 +14,31 @@ async function pixels(blob) {
   return [bmp.width, bmp.height, new Uint8Array(c.getImageData(0, 0, bmp.width, bmp.height).data.buffer)]
 }
 
+async function link(name, source, base) {
+  const files = Object.create(null)
+  const seen = new Set()
+  async function visit(path, text) {
+    const imports = App.imports(path, text)
+    if (!imports) return
+    await Promise.all(imports.split('\n').map(async dep => {
+      if (seen.has(dep)) return
+      seen.add(dep)
+      const r = await get(new URL(dep, base))
+      if (!r) throw new Error(`${path || name} cannot load module ${dep}`)
+      files[dep] = await r.text()
+      await visit(dep, files[dep])
+    }))
+  }
+  await visit('', source)
+  return App.link(name, source, JSON.stringify(files))
+}
+
 async function load(app, base) {
   const seen = new Set()
   const text = async (name, path = name) => {
     if (seen.has(path)) return true
-    const r = await get(new URL(path, base))
+    const embedded = app.embedded(name)
+    const r = embedded == null ? await get(new URL(path, base)) : new Response(embedded)
     if (!r) return false
     seen.add(path)
     const data = new Uint8Array(await r.arrayBuffer())
@@ -74,7 +94,7 @@ customElements.define('gpu-app', class extends HTMLElement {
     const source = src ? await (await get(base))?.text() : this.inline
     if (signal.aborted) return
     if (source == null) throw new Error(src ? `cannot load ${base}` : 'Provide src or a <script type="text/gpu"> inside gpu-app')
-    const app = new App(src || 'inline.gpu', source)
+    const app = await link(src || 'inline.gpu', source, base)
     try {
       await load(app, base)
       if (signal.aborted) return

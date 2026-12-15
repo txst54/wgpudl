@@ -35,6 +35,27 @@ try {
   for (const [msg] of red.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
   assert.deepEqual([...PNG.sync.read(red.shots.red.png).data.slice(0, 4)], [255, 0, 0, 255])
   console.log('explicit fragment path ok')
+  fs.writeFileSync(path.join(dir, 'app.gpu'), `canvas(32, 32)
+import left from "left.gpu"
+import right from "right.gpu"
+draw screen with left.paint, viewport: (0, 0, 16, 32)
+draw screen with right.paint, viewport: (16, 0, 16, 32)
+`)
+  for (const side of ['left', 'right']) {
+    fs.writeFileSync(path.join(dir, side + '.gpu'), `let tint = ${side === 'left' ? '(1,0,0)' : '(0,1,0)'}
+shader paint = """
+#fragment
+uniform vec3 tint;
+void main() { gl_FragColor = vec4(tint, 1.); }
+"""
+`)
+  }
+  const modules = await runScenario(browser, dir, [['step', 1], ['shot', 'modules']])
+  for (const [msg] of modules.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
+  const pixels = PNG.sync.read(modules.shots.modules.png).data
+  assert.deepEqual([...pixels.slice(0, 4)], [255, 0, 0, 255])
+  assert.deepEqual([...pixels.slice(-4)], [0, 255, 0, 255])
+  console.log('module-local shader names and uniforms ok')
   const server = await serve(root)
   const page = await browser.newPage()
   const errors = []

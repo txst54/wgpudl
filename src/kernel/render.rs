@@ -15,7 +15,13 @@ pub struct Options {
     pub flat: BTreeSet<String>,
 }
 
-pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], options: &Options, get: Get) -> R<Render> {
+pub fn compile(
+    stages: &[Rc<FnDef>],
+    attrs: &[(String, T)],
+    computed: &[Rc<FnDef>],
+    options: &Options,
+    get: Get,
+) -> R<Render> {
     let mut g = generator(get, HashSet::new());
     g.textures = Some(vec![]);
     let (vertex, fragment) = match stages {
@@ -34,17 +40,32 @@ pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], options: &Options, g
     let pos = attr("pos")?;
     let mut needed = BTreeSet::from([pos]);
     let mut vary = BTreeSet::new();
-    for f in stages {
-        for (n, _) in &f.params {
-            let i = attr(n)?;
-            needed.insert(i);
-            if fragment.is_some_and(|d| Rc::ptr_eq(f, d)) {
+    let vertex_args = |f: &FnDef| {
+        f.params
+            .iter()
+            .map(|(n, _)| {
+                let i = attr(n)?;
+                Ok(x(format!("a_{}", attrs[i].0), attrs[i].1))
+            })
+            .collect::<R<Vec<_>>>()
+    };
+    for f in vertex.into_iter().chain(computed) {
+        for (name, _) in &f.params {
+            needed.insert(attr(name)?);
+        }
+    }
+    let varying = |name: &str| computed.iter().position(|f| &*f.name == name);
+    if let Some(f) = fragment {
+        for (name, _) in &f.params {
+            if varying(name).is_none() {
+                let i = attr(name)?;
+                needed.insert(i);
                 vary.insert(i);
             }
         }
     }
     for name in &options.flat {
-        if !vary.contains(&attr(name)?) {
+        if !computed.iter().any(|f| crate::canonical(&f.name) == *name) && !vary.contains(&attr(name)?) {
             return err(format!("flat attribute `{name}` must be a color function parameter"));
         }
     }
@@ -53,19 +74,8 @@ pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], options: &Options, g
         g.tmp = 0;
         g.known.clear();
         g.fns.iter_mut().for_each(|f| *f = None);
-        let point = if let Some(v) = vertex {
-            let args = v
-                .params
-                .iter()
-                .map(|(n, _)| {
-                    let i = attr(n)?;
-                    Ok(x(format!("a_{}", attrs[i].0), attrs[i].1))
-                })
-                .collect::<R<Vec<_>>>()?;
-            g.invoke(v, args, Some(0))?
-        } else {
-            x("a_pos", attrs[pos].1)
-        };
+        let point =
+            if let Some(v) = vertex { g.invoke(v, vertex_args(v)?, Some(0))? } else { x("a_pos", attrs[pos].1) };
         let projected = options.camera && point.t == T::V(3);
         let clip = match point.t {
             T::V(2) => "vec4f(point,0.0,1.0)",
@@ -74,11 +84,23 @@ pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], options: &Options, g
             T::V(4) => "point",
             _ => return err("vertex functions return a vec2, vec3 or clip-space vec4"),
         };
+        let mut values = vec![];
+        for f in computed {
+            let v = g.invoke(f, vertex_args(f)?, None)?;
+            values.push(match v.t {
+                T::I => x(v.to(T::F)?, T::F),
+                T::F | T::V(_) => v,
+                _ => return err(format!("varying `{}` must return a number or a vector", f.name)),
+            });
+        }
         let fs = if let Some(fragment) = fragment {
             let args = fragment
                 .params
                 .iter()
                 .map(|(n, _)| {
+                    if let Some(i) = varying(n) {
+                        return Ok(x(format!("v.c{i}"), values[i].t));
+                    }
                     let i = attr(n)?;
                     Ok(x(format!("v.p{i}"), attrs[i].1))
                 })
@@ -155,6 +177,13 @@ pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], options: &Options, g
             } else {
                 assignments += &format!("out.p{i}=a_{};\n", attrs[i].0);
             }
+        }
+        for (i, v) in values.iter().enumerate() {
+            if options.flat.contains(&crate::canonical(&computed[i].name)) {
+                src += "@interpolate(flat) ";
+            }
+            src += &format!("@location({}) c{i}: {}, ", vary.len() + i, wgsl(v.t));
+            assignments += &format!("out.c{i} = {};\n", v.s);
         }
         if options.bottom_left {
             assignments += "out.clip.y = -out.clip.y;\n";

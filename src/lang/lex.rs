@@ -153,6 +153,9 @@ pub fn lex(src: &str) -> R<Vec<(T, usize)>> {
                     }
                     i += 1
                 }
+                if i >= b.len() {
+                    return Err(Error::new(l0, "unterminated triple-quoted string"));
+                }
                 out.push((T::Str(b[st..i.min(b.len())].iter().collect(), false), l0));
                 i += 3;
                 continue;
