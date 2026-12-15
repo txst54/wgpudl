@@ -60,6 +60,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         c.canvas.set(w as f64 / h as f64)
     }
     let mut g = Gpu::new(device, queue);
+    g.gl = vm.host.bottom_left;
     let tex = g.device.create_texture(&wgpu::TextureDescriptor {
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         format: wgpu::TextureFormat::Rgba8Unorm,

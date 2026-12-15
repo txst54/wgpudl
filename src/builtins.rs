@@ -484,6 +484,13 @@ fn canvas(vm: &mut Vm, a: &CallArgs) -> R<V> {
         h.clear = c.v4().ok_or_else(|| Error::new(a.line, "`clear` is a colour"))?
     }
     h.antialias = a.flag("antialias", true);
+    if let Some(origin) = a.get(99, "origin") {
+        h.bottom_left = match origin.to_string().as_str() {
+            "bottom-left" => true,
+            "top-left" => false,
+            _ => return Err(Error::new(a.line, "origin must be top-left or bottom-left")),
+        };
+    }
     if let Some(t) = a.get(99, "title") {
         h.title = Some(t.to_string())
     }

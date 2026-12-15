@@ -7,7 +7,13 @@ pub struct Render {
     pub textures: Vec<Place>,
 }
 
-pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], camera: bool, get: Get) -> R<Render> {
+#[derive(Debug)]
+pub struct Options {
+    pub camera: bool,
+    pub bottom_left: bool,
+}
+
+pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], options: &Options, get: Get) -> R<Render> {
     let mut g = generator(get, HashSet::new());
     g.textures = Some(vec![]);
     let (vertex, fragment) = match stages {
@@ -51,7 +57,7 @@ pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], camera: bool, get: G
         } else {
             x("a_pos", attrs[pos].1)
         };
-        let projected = camera && point.t == T::V(3);
+        let projected = options.camera && point.t == T::V(3);
         let clip = match point.t {
             T::V(2) => "vec4f(point,0.0,1.0)",
             T::V(3) if projected => "U.viewProj * vec4f(point,1.0)",
@@ -122,11 +128,14 @@ pub fn compile(stages: &[Rc<FnDef>], attrs: &[(String, T)], camera: bool, get: G
         let mut assignments = String::new();
         for (j, &i) in vary.iter().enumerate() {
             src += &format!("@location({j}) p{i}: {}, ", wgsl(attrs[i].1));
-            if attrs[i].0 == "uv" && attrs[pos].1 == T::V(2) {
+            if !options.bottom_left && attrs[i].0 == "uv" && attrs[pos].1 == T::V(2) {
                 assignments += &format!("out.p{i}=vec2f(a_uv.x,1.0-a_uv.y);\n");
             } else {
                 assignments += &format!("out.p{i}=a_{};\n", attrs[i].0);
             }
+        }
+        if options.bottom_left {
+            assignments += "out.clip.y = -out.clip.y;\n";
         }
         src+=&format!("}}\n@vertex fn vs({params})->Raster {{ var out:Raster; let point={}; out.clip={clip}; {assignments}return out; }}\n@fragment fn fs(v:Raster)->@location(0) vec4f {{return {rgba};}}\n",point.s);
         return Ok(Render { wgsl: src, inputs: g.inputs, textures });

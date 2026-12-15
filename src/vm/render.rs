@@ -4,7 +4,7 @@ use crate::{
     geo::Mesh,
     gpu::TargetSpec,
     kernel::{
-        render::{compile, Render},
+        render::{compile, Options, Render},
         T,
     },
 };
@@ -78,13 +78,13 @@ impl Vm {
             }
             attrs
         };
-        let camera = !screen && self.host.camera.is_some();
+        let options = Options { camera: !screen && self.host.camera.is_some(), bottom_left: self.host.bottom_left };
         let ids: Vec<_> = defs.iter().map(|d| Rc::as_ptr(d) as usize).collect();
         let id = *ids.last().ok_or_else(|| error("missing color function"))?;
         if !graph.active.insert(id) {
             return self.err(format!("cycle in sampled passes at `{}`", defs.last().unwrap().name));
         }
-        let key = format!("{ids:?}:{attrs:?}:{camera}");
+        let key = format!("{ids:?}:{attrs:?}:{options:?}");
         let mut cached = self.shaders.shaders.get(&key).cloned();
         let mut captures = vec![];
         if let Some(r) = &cached {
@@ -107,7 +107,7 @@ impl Vm {
         let shader = match cached {
             Some(s) => s,
             None => {
-                let s = Rc::new(compile(&defs, &attrs, camera, &mut |p| {
+                let s = Rc::new(compile(&defs, &attrs, &options, &mut |p| {
                     let v = self.stage_capture(p, fp, with)?;
                     let t = loops::ty(&v);
                     Ok((v, t))

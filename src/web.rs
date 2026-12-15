@@ -104,7 +104,9 @@ impl App {
         surface.configure(&device, &config);
         self.surface = Some((surface, config));
         self.canvas = Some(canvas);
-        self.vm.gpu = Some(Gpu::new(device, queue));
+        let mut gpu = Gpu::new(device, queue);
+        gpu.gl = self.vm.host.bottom_left;
+        self.vm.gpu = Some(gpu);
         self.vm.fire("start", "").map_err(|e| self.fail(e))?;
         Ok(())
     }
