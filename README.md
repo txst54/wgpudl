@@ -83,7 +83,7 @@ This writes the fifth frame at a fixed 16 ms timestep. The runner loads local sh
 
 ## Example branches
 
-Each app has a single script and a three-line HTML entry point. Clone the `wgpudl` branch with `--recurse-submodules` to include its pinned runtime.
+See the [measured line counts and image comparisons](tests/parity/RESULTS.md). Each app has a single script and a three-line HTML entry point. Clone the `wgpudl` branch with `--recurse-submodules` to include its pinned runtime.
 
 - [Menger](https://github.com/txst54/cs354h-menger/tree/wgpudl) builds geometry recursively and regenerates it when the level changes.
 - [Skinning](https://github.com/txst54/cs354h-skinning/tree/wgpudl) poses a rig and draws thumbnails into separate targets.
