@@ -16,6 +16,16 @@ try {
   await ready()
   assert.equal(await picker.inputValue(), 'pathtracer')
   assert.ok((await source.inputValue()).trimEnd().split('\n').length < 100)
+  await source.hover()
+  await page.mouse.wheel(80, 420)
+  await page.waitForFunction(() => {
+    const code = document.querySelector('#code')
+    const paint = document.querySelector('#paint')
+    return code.scrollTop > 0 && code.scrollLeft > 0 &&
+      paint.scrollTop === code.scrollTop && paint.scrollLeft === code.scrollLeft &&
+      document.querySelector('#gutter').scrollTop === code.scrollTop
+  }, null, {timeout: 5000})
+  console.log('editor scrolls with syntax colors and line numbers')
   await page.waitForFunction(() => parseInt(document.querySelector('gpu-app pre').textContent) >= 4)
   await page.click('#theme')
   assert.equal(await page.locator('html').getAttribute('class'), 'dark')

@@ -45,6 +45,14 @@ function scrollCode() {
   $('paint').scrollTo(code.scrollLeft, code.scrollTop)
   $('gutter').scrollTop = code.scrollTop
 }
+code.addEventListener('scroll', scrollCode)
+// Match the visible text area even when native scrollbars take up space.
+new ResizeObserver(([{contentRect}]) => {
+  $('paint').style.width = contentRect.width + 'px'
+  $('paint').style.height = $('gutter').style.height = contentRect.height + 'px'
+  scrollCode()
+}).observe(code)
+
 function theme(dark) {
   document.documentElement.classList.toggle('dark', dark)
   $('theme').setAttribute('aria-pressed', dark)
