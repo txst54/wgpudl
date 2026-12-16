@@ -154,7 +154,7 @@ on frame
 
 The HTML component creates a number input, range slider, checkbox or menu from each parameter. `on change` responds to host changes. Direct script assignments do not refresh the HTML controls.
 
-- `time` and `dt` are elapsed seconds and frame duration. `now` is Unix time in seconds. `frame` starts at zero. `width` and `height` describe the canvas.
+- `time` and `dt` are elapsed seconds and frame duration. `now` is Unix time in seconds. `frame` starts at zero. `width` and `height` describe the canvas. `fps` is a smoothed frame rate. The constants are `pi`, `tau` and `inf`. See [every built-in name](docs/names.md).
 - `on key "w", "up"`, `on keyup`, `key` and `held("w")` use lowercase physical key names. Arrow keys are `left`, `right`, `up`, `down`.
 - `on press`, `release`, `move`, `hover`, `drag` and `wheel` accept button filters such as `on drag left`. `mouse.pos` uses canvas pixels from the top left. `mouse.ndc` runs from −1 to 1 with positive y up. Other fields include `start`, `delta`, `dx`, `dy`, `down`, `button` and `wheel`.
 - `after(seconds, fnName)` schedules a callback. `repeat(seconds, fnName)` stops when the callback returns `false`.

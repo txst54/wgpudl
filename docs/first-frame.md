@@ -102,7 +102,7 @@ draw screen with paint
 
 [Run step 4](https://clintwang.com/wgpudl?lesson=first-frame&step=4)
 
-A slider appears. Set it to zero. The blue channel freezes at its current value because the CPU stops adding to `phase`. A `float` holds one number. `dt` is the elapsed time in seconds since the last frame. At 60 frames per second with speed 1, the CPU adds about 1/60 each frame. `paint` never lists `phase` as an input. A shader can read any top-level name directly, and built-in values such as `time` work the same way. The line inside `paint` runs separately for each fragment, while `phase +=` runs once per frame.
+A slider appears. Set it to zero. The blue channel freezes at its current value because the CPU stops adding to `phase`. A `float` holds one number. `dt` is the elapsed time in seconds since the last frame. At 60 frames per second with speed 1, the CPU adds about 1/60 each frame. `paint` never lists `phase` as an input. A shader can read any top-level name directly, and built-in values such as `time` work the same way. wgpudl supplies `dt` and `time` for you. [This page](names.md) lists every name that comes built in. The line inside `paint` runs separately for each fragment, while `phase +=` runs once per frame.
 
 ## What stays alive?
 

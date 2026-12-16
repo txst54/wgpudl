@@ -31,4 +31,8 @@ If you build along by hand, keep the code in each **gpu** block. A **preview** b
 
 11. [HTML and modules](modules.md) — Host a file, embed a tiny app, or split one project across files and reuse a GLSL shader.
 
+## Look up a name
+
+12. [Names wgpudl gives you](names.md) — Where do `time`, `dt` and `mouse` come from?
+
 For exact syntax, types and built-ins, use the [language reference](../LANGUAGE.md). For a blank experiment, start from [the first checkpoint](https://clintwang.com/wgpudl?lesson=first-frame&step=1) and replace its code.

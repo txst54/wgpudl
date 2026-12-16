@@ -215,9 +215,11 @@ $('expand').onclick = () => document.fullscreenElement ? document.exitFullscreen
 // Tutorial drafts use a separate key so editing a step preserves the full demo.
 const query = new URLSearchParams(location.search)
 const requested = query.get('example'), slug = query.get('lesson'), step = Number(query.get('step'))
-if ((slug === 'first-frame' || Object.hasOwn(examples, slug)) && Number.isSafeInteger(step) && step > 0) {
+// These lessons have checkpoints but no finished example in the picker.
+const lessonTitles = { 'first-frame': 'First frame', names: 'Built-in names' }
+if ((Object.hasOwn(lessonTitles, slug) || Object.hasOwn(examples, slug)) && Number.isSafeInteger(step) && step > 0) {
   const key = slug + '-' + step
-  const title = (examples[slug]?.[0] ?? 'First frame') + ' · Step ' + step
+  const title = (examples[slug]?.[0] ?? lessonTitles[slug]) + ' · Step ' + step
   examples[key] = [title, 'Tutorial checkpoint · Edit to experiment', {slug, step}]
   picker.add(new Option(title, key))
   picker.value = key
