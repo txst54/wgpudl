@@ -1,59 +1,107 @@
-// Menger sponge. 1-4: level, WASD and arrows: move, drag: look, right-drag: spin.
+// Press 1–4 to change detail. Level 1 is a cube. Each extra level
+// replaces every cube with 20 smaller ones, so cost rises quickly.
 canvas(800, 600, clear: #005f5f, origin: "bottom-left", title: "WebGL - Menger")
-let cam = camera(eye: (0, 0, -6)), lightPosition = (-10, 10, -10, 1)
+
+// Change these read-only settings to tune the scene and controls.
+CUBE_SIZE := 1
+GROUND_SIZE := 10000
+TILE_SIZE := 5
+LIGHT_POSITION: vec4 := (-10, 10, -10, 1)
+MOVE_STEP := .1
+ROLL_STEP := .1
+LOOK_STEP := .05
+SPIN_STEP := .1
+TICK_SECONDS := .01
+FRICTION := .002  // Larger values stop the spin sooner
+STOP_SPEED := .01
+
+// let holds changing state. mat4() starts with no transformation.
+// spin stores horizontal and vertical rotation per timer tick.
+let cam = camera(eye: (0, 0, -6))
 let level: int = 1, world = mat4(), spin: float[2] = [0, 0]
 
-// the 20 sub-cubes that survive, as offsets from the centre
-let solid = [(x, y, z) for x in -1..=1 for y in -1..=1 for z in -1..=1 if abs(x) + abs(y) + abs(z) > 1]
+// Split each axis into thirds. -1..=1 includes both endpoints.
+// Keep corners and edges, dropping the center and six face centers.
+fn keep(x: int, y: int, z: int) -> bool = abs(x) + abs(y) + abs(z) > 1
+let solid = [(x, y, z) for x in -1..=1 for y in -1..=1 for z in -1..=1 if keep(x, y, z)]
 let sides = [(0, 0, -1), (0, 0, 1), (0, -1, 0), (0, 1, 0), (-1, 0, 0), (1, 0, 0)]
 
-// `hidden` faces touch a neighbour and are never drawn
-fn sponge(center: vec3, size: float, level: int, hidden: vec3[] = []) -> Mesh
-  if level == 1: return box(center, size, skip: hidden)
-  return merge([sponge(center + o * size / 3, size / 3, level - 1, [s for s in sides if o + s in solid]) for o in solid])
+// A face touching another solid cube is invisible. List its direction
+// so box can skip building those triangles. vec3[] is a list of vectors.
+fn hiddenFaces(offset: vec3) -> vec3[] = [s for s in sides if offset + s in solid]
 
-cube := sponge((0, 0, 0), 1, level)
-let ground = plane((0, -2, 0), 10000)
+// Call sponge again for each smaller cube until one level remains.
+// merge joins the resulting meshes so a single draw can show them all.
+fn sponge(center: vec3, size: float, depth: int, hidden: vec3[] = []) -> Mesh
+  if depth == 1: return box(center, size, skip: hidden)
+  let child = size / 3
+  return merge([sponge(center + o * child, child, depth - 1, hiddenFaces(o)) for o in solid])
+
+// := tracks dependencies. Changing level rebuilds the mesh.
+// Turning the camera leaves the geometry alone.
+cube := sponge((0, 0, 0), CUBE_SIZE, level)
+let ground = plane((0, -2, 0), GROUND_SIZE)
 
 fn turn() -> void
   world *= euler(-spin[0], -spin[1])
 
-// keep spinning after release, slowing down until still
+// repeat calls this after release. Return false to stop the timer.
+// The comparison masks out each axis once it slows below STOP_SPEED.
 fn coast() -> bool
-  if mouse.down or max(abs(spin)) <= .01: return false
-  spin -= sign(spin) * .002
-  spin = spin * (abs(spin) >= .01)
+  if mouse.down or max(abs(spin)) <= STOP_SPEED: return false
+  spin -= sign(spin) * FRICTION
+  spin = spin * (abs(spin) >= STOP_SPEED)
   turn()
   return true
 
-on drag left: cam.rotate(-cam.right * sign(mouse.dy) - cam.up * sign(mouse.dx), .05)
-on drag right: spin = list(sign(mouse.pos - mouse.start)) * .1; turn()
-on release right: repeat(.01, coast)
+// Left drag looks around. Right drag turns the sponge itself.
+// sign keeps the direction of a drag and ignores its distance.
+on drag left: cam.rotate(-cam.right * sign(mouse.dy) - cam.up * sign(mouse.dx), LOOK_STEP)
+on drag right
+  spin = list(sign(mouse.pos - mouse.start)) * SPIN_STEP
+  turn()
+on release right: repeat(TICK_SECONDS, coast)
 on key "1", "2", "3", "4": level = num(key)
-on key "w": cam.dolly(-.1)
-on key "s": cam.dolly(.1)
-on key "a": cam.pan(-cam.right, .1)
-on key "d": cam.pan(cam.right, .1)
-on key "up": cam.pan(cam.up, .1)
-on key "down": cam.pan(cam.up, -.1)
-on key "left": cam.rotate(cam.back, .1)
-on key "right": cam.rotate(cam.back, -.1)
 
+// Dolly moves forward or back. Pan slides sideways or vertically.
+// Left and right arrows roll the view around the camera's own axis.
+on key "w": cam.dolly(-MOVE_STEP)
+on key "s": cam.dolly(MOVE_STEP)
+on key "a": cam.pan(-cam.right, MOVE_STEP)
+on key "d": cam.pan(cam.right, MOVE_STEP)
+on key "up": cam.pan(cam.up, MOVE_STEP)
+on key "down": cam.pan(cam.up, -MOVE_STEP)
+on key "left": cam.rotate(cam.back, ROLL_STEP)
+on key "right": cam.rotate(cam.back, -ROLL_STEP)
+
+// Type aliases describe what a vector represents. The vertex functions
+// project mesh positions into the camera view. Only the cube uses world.
+// clip maps the camera's depth range of -1..1 to WebGPU's 0..1.
 type ClipPoint = vec4
 type Color = vec3
-
-// Match the reference camera's depth convention.
 fn clip(p: vec4) -> ClipPoint = (p.xy, (p.z / p.w * .5 + .5) * p.w, p.w)
 fn turnPoint(pos: vec3) -> ClipPoint = clip(cam.proj * cam.view * world * (pos, 1))
 fn groundPoint(pos: vec3) -> ClipPoint = clip(cam.proj * cam.view * (pos, 1))
 
-// The compiler interpolates lightDir from the vertices to both color functions.
-fn lightDir(pos: vec3) -> vec4 = lightPosition - (pos, 1)
+// A parameter named lightDir asks for this function's result.
+// The GPU blends vertex values across each triangle. The dot product
+// measures how directly the face points toward the light.
+fn lightDir(pos: vec3) -> vec4 = LIGHT_POSITION - (pos, 1)
 fn diffuse(light: vec4, normal: vec4) -> float = abs(dot(normalize(light), normalize(normal)))
-fn shade(lightDir: vec4, normal: vec4) -> Color
-  let kd = (1, 0, 0) if abs(normal.x) == 1 else (0, 1, 0) if abs(normal.y) == 1 else (0, 0, 1)
-  return kd * diffuse(lightDir, normal)
-fn checker(pos: vec3, lightDir: vec4) -> float = (floor(pos.x / 5) + floor(pos.z / 5)) % 2 * diffuse(lightDir, (0, 1, 0, 1))
 
+// The mesh supplies a normal perpendicular to each face. Color the
+// X, Y and Z faces red, green and blue, then scale by brightness.
+fn shade(lightDir: vec4, normal: vec4) -> Color
+  let color = (0, 0, 1)
+  if abs(normal.y) == 1: color = (0, 1, 0)
+  if abs(normal.x) == 1: color = (1, 0, 0)
+  return color * diffuse(lightDir, normal)
+
+// Alternate even and odd tiles. A single float produces grayscale.
+fn checker(pos: vec3, lightDir: vec4) -> float
+  let tile = floor(pos.x / TILE_SIZE) + floor(pos.z / TILE_SIZE)
+  return tile % 2 * diffuse(lightDir, (0, 1, 0, 1))
+
+// Each draw pairs a mesh with its position and color functions.
 draw cube with turnPoint, shade
 draw ground with groundPoint, checker

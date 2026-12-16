@@ -1,5 +1,20 @@
+// := binds a read-only value. Colors are red, green and blue in 0..1.
+DEEP: vec3 := (.01, .06, .2)
+TINT: vec3 := (.11, .72, .82)
+RIPPLE_FREQUENCY := 32  // Increase for narrower stripes
+BEND_FREQUENCY := 8
+BEND_AMOUNT := 3        // Set to zero to straighten the stripes
+MIN_TINT := .25
+
+// param exposes a slider in the app. Negative speed reverses the
+// vertical motion. The bend still moves with time (in seconds).
 param speed: float = 1.5 in -4..4 "Wave speed"
-let tint = (.11, .72, .82)
+
+// This project includes GLSL, so uv.y goes from 0 at the bottom
+// to 1 at the top. The function returns one color per pixel.
 fn paint(uv: vec2) -> vec3
-  let ripple = .5 + .5 * cos(32 * uv.y + 3 * sin(8 * uv.x + time) - speed * time)
-  return mix((.01, .06, .2), tint, (.25 + .75 * uv.y) * (.5 + .5 * ripple))
+  let bend = BEND_AMOUNT * sin(BEND_FREQUENCY * uv.x + time)
+  let ripple = .5 + .5 * cos(RIPPLE_FREQUENCY * uv.y + bend - speed * time)
+  // mix(a, b, t) slides from a to b as t goes from 0 to 1.
+  let gradient = mix(MIN_TINT, 1, uv.y)
+  return mix(DEEP, TINT, gradient * (.5 + .5 * ripple))

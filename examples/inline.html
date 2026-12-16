@@ -1,9 +1,24 @@
 <!doctype html>
+<!-- The runtime reads text/gpu inside gpu-app. Keep the whole demo
+     here or use <gpu-app src="rings.gpu"></gpu-app> for a file. -->
 <script type="module" src="../dist/wgpudl.js"></script>
 <gpu-app><script type="text/gpu">
+// Width and height are in pixels. Edit the read-only settings below.
 canvas(640, 360)
+FREQUENCY := 28  // Higher values pack the rings closer together
+BASE_COLOR: vec3 := (.12, 0, .85)
+
+// param creates a slider. Set speed to zero to pause the animation.
 param speed: float = 2 in -5..5
-fn rings(uv: vec2) -> float = .5 + .5 * cos(28 * length(uv - .5) - speed * time)
-fn paint(uv: vec2) -> vec3 = (.12, sample(rings, uv).r, .85)
+
+// uv runs from 0 to 1 along each axis. Measure from the center,
+// then move the cosine wave outward as time advances in seconds.
+fn rings(uv: vec2) -> float
+  let radius = length(uv - .5)
+  return .5 + .5 * cos(FREQUENCY * radius - speed * time)
+
+// sample schedules rings first. Its single number lives in the red
+// channel (.r). Put that brightness into green for the final color.
+fn paint(uv: vec2) -> vec3 = BASE_COLOR + (0, sample(rings, uv).r, 0)
 draw screen with paint
 </script></gpu-app>

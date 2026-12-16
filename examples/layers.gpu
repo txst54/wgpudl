@@ -1,7 +1,39 @@
+// One pattern, two orientations. Set FREQUENCY to 12 to make both
+// sets of stripes wider. canvas sets the image size in pixels.
 canvas(640, 360)
-fn noise(uv: vec2) -> float = .5 + .5 * sin(uv.x * 48 + time * 4)
+
+// := binds read-only settings. Change TINT to (1, .2, 0) for orange.
+FREQUENCY := 48
+SPEED := 4
+TINT := (.2, .45, .9)
+GREEN_SWING := .25
+
+// fn declares a function. uv is a pair of pixel coordinates from
+// 0 to 1. The float after -> means one brightness value per pixel.
+// Only x affects the pattern, so a column has a single brightness.
+// time is in seconds. The .5 terms map the sine from [-1,1] to [0,1].
+fn noise(uv: vec2) -> float = .5 + .5 * sin(uv.x * FREQUENCY + time * SPEED)
+
+// sample makes noise a pass, a function that fills an image. Both
+// readers share that image. A float becomes grayscale, so reading
+// its red channel with .r recovers the original brightness.
 fn xLayer(uv: vec2) -> float = sample(noise, uv).r
+
+// uv.yx swaps the two coordinates while reading the same image.
+// Try uv instead and the horizontal stripes disappear.
 fn yLayer(uv: vec2) -> float = sample(noise, uv.yx).r
+
+// Each call reads one pixel from each layer. Average the pair.
+// Try returning horizontal alone to see one layer in isolation.
+fn stripes(uv: vec2) -> float
+  let vertical = sample(xLayer, uv).r
+  let horizontal = sample(yLayer, uv).r
+  return (vertical + horizontal) / 2
+
+// The CPU runs this indented block every frame. let gives the RGB
+// color a name. The middle component changes the green channel.
+// uv -> ... is a short unnamed function that runs per pixel. It can
+// use tint directly because the runtime sends it to the GPU for us.
 on frame
-  let tint = (.2, .45 + .25 * sin(time), .9)
-  draw screen with uv -> tint * (sample(xLayer, uv).r + sample(yLayer, uv).r) / 2
+  let tint = TINT + (0, GREEN_SWING * sin(time), 0)
+  draw screen with uv -> tint * stripes(uv)

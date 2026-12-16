@@ -1,11 +1,42 @@
+// A moving dot leaves a trail. Try .5 for KEEP for a short tail or
+// .99 for a long one. canvas sets the image dimensions in pixels.
 canvas(480, 320)
+
+// := binds read-only settings. Change the values here and rerun.
+KEEP := .93                    // Fraction of the last image to retain
+TINT := (.2, .8, 1)           // Red, green, blue
+ORBIT_RADIUS := .28           // Fraction of the image width and height
+RATES := (2, 3)               // Horizontal and vertical angular speeds
+FALLOFF := 800                // Try 200 for a larger spot
+
+// A struct groups related values. Each Spark carries one brightness
+// number (float) and three color channels (vec3).
 struct Spark
   energy: float
   tint: vec3
+
+// uv is the pixel location in the range 0 to 1. The center is
+// (.5, .5). cos and sin move the dot around it at different rates.
+// time counts seconds. let gives intermediate results a name.
 fn spark(uv: vec2) -> Spark
-  let pos = .5 + .28 * (cos(time * 2), sin(time * 3))
-  return Spark(exp(-800 * dot(uv - pos, uv - pos)), (.2, .8, 1))
+  let orbit = (cos(time * RATES.x), sin(time * RATES.y))
+  let center = .5 + ORBIT_RADIUS * orbit
+  let delta = uv - center
+  // dot(delta, delta) is squared distance. The exponential peaks at
+  // the center. Spark(...) fills the fields in declaration order.
+  let brightness = exp(-FALLOFF * dot(delta, delta))
+  return Spark(brightness, TINT)
+
+// spark(uv) calls a helper right here on the GPU. The result has two
+// fields we can read by name. previous reads this pass at the same
+// pixel one frame ago. The first read is zero.
 fn trails(uv: vec2) -> vec3
   let s = spark(uv)
-  return .93 * previous(uv).rgb + s.energy * s.tint
+  let faded = KEEP * previous(uv).rgb
+  return faded + s.energy * s.tint
+
+// draw runs every frame. uv -> ... is an unnamed function that
+// displays each pixel. sample makes trails a separate pass. The
+// runtime alternates two images so reads see the last frame while
+// writes build this one. Set KEEP to zero to see just the dot.
 draw screen with uv -> sample(trails, uv).rgb

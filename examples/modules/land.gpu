@@ -1,11 +1,27 @@
-let tint: vec3 = (.61, .81, .3)
+// This panel shows how to reuse a GLSL shader alongside a .gpu
+// function. Edit the grass color here, outside the shader.
+TINT: vec3 := (.61, .81, .3)
+
+// Triple quotes hold shader source. #fragment runs it per pixel.
+// #uniform makes the .gpu value available inside GLSL. The screen
+// supplies uv, the position within this panel. GLSL uses semicolons.
 shader paint = """
 #fragment
-#uniform tint
+#uniform TINT
 varying vec2 uv;
+const vec3 SKY = vec3(1., .85, .62);
+const float HORIZON = .55;
+const float MIN_LIGHT = .55;
+// Each pair holds the height and frequency of a sine wave.
+const vec2 HILLS = vec2(.1, 8.);
+const vec2 BUMPS = vec2(.04, 19.);
+
 void main() {
-    float ridge = .55 + .1 * sin(8. * uv.x) + .04 * sin(19. * uv.x);
-    vec3 grass = tint * (.55 + .45 * smoothstep(.0, .55, uv.y));
-    gl_FragColor = vec4(mix(grass, vec3(1.,.85,.62), step(ridge, uv.y)), 1.);
+    float ridge = HORIZON + HILLS.x * sin(HILLS.y * uv.x)
+                          + BUMPS.x * sin(BUMPS.y * uv.x);
+    // Brighten the grass gradually. Switch to sky above the ridge.
+    float light = mix(MIN_LIGHT, 1., smoothstep(0., HORIZON, uv.y));
+    vec3 color = mix(TINT * light, SKY, step(ridge, uv.y));
+    gl_FragColor = vec4(color, 1.); // Alpha 1 means fully opaque.
 }
 """

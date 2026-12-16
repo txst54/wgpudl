@@ -1,23 +1,64 @@
-// Each pixel keeps its brightest recent spark and the direction it travelled.
+// Each pixel remembers its brightest recent spark and its motion.
+// Try doubling DRIFT_STEP to make the trail travel farther.
+// canvas sets the width and height in pixels.
 canvas(640, 360)
+
+// := binds read-only settings. Edit the values here to experiment.
+KEEP := .96                  // Smaller values fade faster
+DRIFT_STEP := .002           // Fraction of the image to move per frame
+ORBIT_RADIUS := .28
+SPEED := 2                   // Radians per second
+VERTICAL_RATE := 1.5         // Relative to the horizontal speed
+FALLOFF := 650               // Higher values shrink the bright spot
+COLOR_PHASE := (0, 2, 4)     // Offset each color channel in radians
+COLOR_MEAN := .55
+COLOR_SWING := .45
+BACKGROUND := (.01, .025, .06)
+HIGHLIGHT := .5              // Set to zero to remove the white edge
+
+// A struct describes what to save at each pixel. tint holds RGB,
+// drift holds a 2D offset and energy is brightness. The compiler
+// fits these six numbers into two textures automatically.
 struct Glow
   tint: vec3
   drift: vec2
   energy: float
 
+// The type after -> says this pass returns a Glow per pixel. uv
+// goes from (0, 0) at the top left to (1, 1) at the bottom right.
+// Use time in seconds to move the spark around the center (.5, .5).
 fn sparks(uv: vec2) -> Glow
-  let angle = time * 2, center = .5 + .28 * (cos(angle), sin(angle * 1.5))
-  let d = (uv - center) * (width / height, 1)
-  let spark = exp(-650 * dot(d, d))
-  let drift = .002 * (-sin(angle), cos(angle * 1.5))
-  let old = previous(uv - previous(uv).drift)
-  if spark > old.energy * .96
-    return Glow(.55 + .45 * cos(angle + (0, 2, 4)), drift, spark)
-  return Glow(old.tint, old.drift, old.energy * .96)
+  let angle = time * SPEED
+  let vertical = angle * VERTICAL_RATE
+  let center = .5 + ORBIT_RADIUS * (cos(angle), sin(vertical))
 
+  // Correct for the canvas shape so the spot stays circular.
+  // The exponential gets dimmer as squared distance increases.
+  let d = (uv - center) * (width / height, 1)
+  let spark = exp(-FALLOFF * dot(d, d))
+  let drift = DRIFT_STEP * (-sin(angle), cos(vertical))
+
+  // previous reads the last frame of sparks. First find the drift
+  // here. Step backward by that offset to find the record that
+  // should arrive here now. Both reads start at zero on frame one.
+  let source = uv - previous(uv).drift
+  let old = previous(source)
+  let faded = old.energy * KEEP
+
+  // Keep the brighter of the new spark and the fading trail.
+  // Glow(...) fills tint, drift and energy in declaration order.
+  if spark > faded
+    let tint = COLOR_MEAN + COLOR_SWING * cos(angle + COLOR_PHASE)
+    return Glow(tint, drift, spark)
+  return Glow(old.tint, old.drift, faded)
+
+// sample reads the new record. history names the pass whose old
+// record we want because we are now inside paint. A positive change
+// in energy adds a white highlight to all three channels.
 fn paint(uv: vec2) -> vec3
   let glow = sample(sparks, uv)
   let edge = max(0, glow.energy - history(sparks, uv).energy)
-  return (.01, .025, .06) + glow.tint * glow.energy + .5 * edge
+  return BACKGROUND + glow.tint * glow.energy + HIGHLIGHT * edge
 
+// Each frame, paint requests sparks and returns a screen color.
 draw screen with paint
