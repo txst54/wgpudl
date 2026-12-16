@@ -176,7 +176,7 @@ async function openExample() {
   } catch (err) { if (loadID === id) report(err.message) }
 }
 picker.onchange = () => {
-  history.replaceState(null, '', '?example='+picker.value)
+  history.replaceState(null, '', location.pathname + '?example=' + picker.value)
   openExample()
 }
 code.oninput = edit
