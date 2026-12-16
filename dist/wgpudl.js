@@ -124,7 +124,26 @@ customElements.define('gpu-app', class extends HTMLElement {
 
     listen('keydown', (e) => { if (go(() => app.key(keyName(e), true)) && !e.metaKey && !e.ctrlKey) e.preventDefault() })
     listen('keyup', (e) => go(() => app.key(keyName(e), false)))
-    const at = (kind) => (e) => go(() => app.pointer(kind, e.offsetX, e.offsetY, e.screenX, e.screenY, e.button, e.deltaY ?? 0))
+    // CSS can scale a canvas independently on each axis. Positions and
+    // drag distances in scripts always use the canvas's own pixel grid.
+    // Scale the change in screen position so scrolling or resizing the
+    // page during a drag doesn't introduce movement of its own.
+    let lastX, lastY, dragX = 0, dragY = 0
+    const at = kind => e => {
+      const rect = canvas.getBoundingClientRect()
+      if (!rect.width || !rect.height) return
+      const scaleX = canvas.width / rect.width, scaleY = canvas.height / rect.height
+      const x = (e.clientX - rect.left) * scaleX, y = (e.clientY - rect.top) * scaleY
+      dragX += (e.screenX - (lastX ?? e.screenX)) * scaleX
+      dragY += (e.screenY - (lastY ?? e.screenY)) * scaleY
+      lastX = e.screenX
+      lastY = e.screenY
+      go(() => app.pointer(kind, x, y, dragX, dragY, e.button, e.deltaY ?? 0))
+    }
+    // Keep receiving the release even if the pointer leaves the preview.
+    canvas.addEventListener('pointerdown', e => {
+      if (e.isTrusted) canvas.setPointerCapture(e.pointerId)
+    })
     canvas.addEventListener('mousedown', at('press'))
     canvas.addEventListener('mouseup', at('release'))
     canvas.addEventListener('mousemove', at('move'))
