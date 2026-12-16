@@ -1,0 +1,59 @@
+* { box-sizing: border-box }
+/* Shared layout, separate page and syntax colors for each theme. */
+:root {
+  --paper: white; --ink: #171717; --gray: #686873; --faint: #a4a4ab;
+  --keyword: #a32b48; --type: #11676c; --number: #8d4d16; --fn: #364e9c;
+}
+:root.dark {
+  color-scheme: dark;
+  --paper: #141414; --ink: #efefef; --gray: #aaaab1; --faint: #727279;
+  --keyword: #f390a2; --type: #8ad6cc; --number: #efbd87; --fn: #acbcff;
+}
+body { margin: auto; max-width: 1800px; padding: 30px clamp(24px,6vw,128px); height: 100dvh; display: flex; flex-direction: column; color: var(--ink); background: var(--paper); font: 16px/1.5 Arial,Helvetica,sans-serif }
+header, footer, #heading { display: flex; align-items: center; gap: 24px }
+a, button, select { color: inherit; background: none; text-decoration: none; text-transform: uppercase; font: inherit; padding: 6px 0; border: 0; cursor: pointer }
+button:hover, a:hover, select:hover { color: var(--gray) }
+button { display: grid; place-items: center }
+header a, #tips { margin-right: auto }
+svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round }
+.dark #theme svg { fill: currentColor }
+#heading { margin: 34px 0 28px; gap: 0 }
+select { appearance: none; text-transform: none; font: 48px/1 ui-serif,Georgia,Cambria,'Times New Roman',serif; padding-right: 36px; field-sizing: content; max-width: 100% }
+option { font: 16px Arial,sans-serif; background: var(--paper); color: var(--ink) }
+#heading svg { margin-left: -28px; pointer-events: none }
+/* Let both columns shrink so long code scrolls inside the editor. */
+main { display: grid; grid-template-columns: 1fr 1fr; gap: 3vw; flex: 1; min-height: 0 }
+section { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
+footer { padding: 10px 0; color: var(--gray); font-size: 13px; gap: 12px }
+#status { margin-left: auto }
+#status.live { font-size: 0 }
+#output { background: var(--paper) }
+#stage { position: relative; min-height: 0; overflow: hidden; flex-shrink: 1 }
+#output:fullscreen #stage { flex: 1 }
+#output:fullscreen footer { padding-inline: 16px }
+gpu-app { position: absolute !important; inset: 0; margin: auto; color: white }
+gpu-app canvas { width: 100% !important; height: 100% !important; cursor: grab; touch-action: none }
+gpu-app canvas:active { cursor: grabbing }
+gpu-app pre { margin: 0; font-size: 12px !important; pointer-events: none }
+gpu-app > div { max-width: 90%; overflow: auto }
+#error { max-height: 35%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--keyword); margin: 0 }
+/* Keep all three layers on the same font metrics and line spacing.
+   The transparent textarea still owns the caret and selection. */
+#editor { position: relative; flex: 1; min-height: 0; --gutter: 38px }
+#editor > * { position: absolute; inset: 0 0 0 var(--gutter); margin: 0; border: 0; padding: 0; font: 13px/21px 'SFMono-Regular',Consolas,'Liberation Mono',monospace; font-variant-ligatures: none; tab-size: 2; white-space: pre; overflow: hidden }
+#editor #gutter { inset: 0 auto 0 0; width: var(--gutter); color: var(--faint); user-select: none }
+#editor textarea { background: transparent; color: transparent; caret-color: var(--ink); outline: none; resize: none; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--faint) transparent }
+#code::selection { background: #6689eb55 }
+#paint { pointer-events: none }
+.comment { color: var(--gray) } .keyword { color: var(--keyword) } .number { color: var(--number) }
+.type, .string { color: var(--type) } .fn { color: var(--fn) }
+/* On small screens keep the preview above the editable source. */
+@media(max-width: 850px) {
+  body { padding: 12px 18px; font-size: 13px }
+  header { gap: 16px } #heading { margin: 8px 0 14px }
+  select { font-size: 32px }
+  main { grid-template-columns: 1fr; grid-template-rows: auto minmax(0,1fr); gap: 10px }
+  #output { grid-row: 1; max-height: 42dvh }
+  footer { font-size: 12px; padding: 3px 0 }
+  #editor { --gutter: 30px }
+}

@@ -1,0 +1,14 @@
+// Each import gives a file its own name here. Both files define
+// paint, so choose the version you want with water. or land.
+import water from "water.gpu"
+import land from "land.gpu"
+
+// Change one size to resize both square panels and their canvas.
+PANEL_SIZE := 400
+canvas(2 * PANEL_SIZE, PANEL_SIZE)
+
+// A viewport is (x, y, width, height) in pixels. Each paint function
+// gets its own 0..1 coordinates across its panel. Swap the two names
+// below to switch sides without touching either module.
+draw screen with water.paint, viewport: (0, 0, PANEL_SIZE, PANEL_SIZE)
+draw screen with land.paint, viewport: (PANEL_SIZE, 0, PANEL_SIZE, PANEL_SIZE)

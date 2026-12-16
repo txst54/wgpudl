@@ -1,0 +1,43 @@
+// Drag horizontally to orbit. Move the amplitude slider to zero
+// to flatten the sheet. canvas takes width and height in pixels.
+canvas(720, 480)
+
+// := binds read-only values. Edit these settings to change the scene.
+START_EYE := (2, 2, 3)       // Camera position in x, y, z
+GRID_POINTS := 96            // Vertices per edge. Try 16 for facets.
+SHEET_SIZE := 4              // Width in world units
+FREQUENCY := 6               // Higher values pack the waves closer
+SPEED := 3                   // Radians per second
+DEEP := (.04, .15, .42)      // RGB color at the lowest point
+CREST := (.13, .92, .77)     // RGB color at the highest point
+ORBIT_RATE := -.01           // Radians per pixel of mouse movement
+
+// Setup runs once. let names a value. The camera looks at the origin
+// and grid creates a square mesh on the horizontal xz plane.
+let cam = camera(eye: START_EYE)
+let sheet = grid(GRID_POINTS, size: SHEET_SIZE)
+
+// param creates a slider. The amplitude starts at .22, in world units.
+// At the maximum of .5 the wave spans the full color range below.
+param amplitude: float = .22 in 0..0.5
+
+// fn takes a 3D point (vec3) and returns a height (float). p.xz
+// selects the horizontal coordinates. length measures the distance
+// from the center. The built-in time counts seconds.
+fn wave(p: vec3) -> float = amplitude * sin(FREQUENCY * length(p.xz) - time * SPEED)
+
+// bend runs on each vertex. Its pos parameter connects to the grid's
+// positions. Add height to y. The camera projects the result for us.
+fn bend(pos: vec3) -> vec3 = pos + (0, wave(pos), 0)
+
+// paint runs on each visible fragment. It receives the original grid
+// positions blended across the triangle and calls the same wave helper.
+// mix selects DEEP at 0, CREST at 1 and blends them in between.
+fn paint(pos: vec3) -> vec3 = mix(DEEP, CREST, .5 + wave(pos))
+
+// Mouse events run on the CPU. Rotate around the vertical axis.
+// Change the sign of ORBIT_RATE to reverse the drag direction.
+on drag: cam.orbit((0, 1, 0), ORBIT_RATE * mouse.dx)
+
+// This draw repeats every frame. cull: false makes both sides visible.
+draw sheet with bend, paint, cull: false

@@ -1,0 +1,97 @@
+// Hover a bone to highlight it. Drag it to pose the robot.
+// Drag empty space to orbit. Use the arrows to twist a bone or R to reset.
+canvas(800, 600, clear: #ebeae6, title: "Skinning")
+
+// rig reads the mesh, joint hierarchy and vertex weights from COLLADA.
+// Keep robot.dae next to this script. The camera aims at the torso.
+let model = rig("robot.dae"), cam = camera(eye: (1.4, .55, -6), target: (0, -.42, 0))
+let selected = -1
+PICK_RADIUS := .05
+TURN_STEP := .1
+ORBIT_STEP := .05
+MOVE_STEP := .1
+BONE := (.12, .22, .8)
+ACTIVE := (1, .23, .04)
+CLAY := (.75, .76, .77)
+SUN := (-.6, .85, -.6)
+AMBIENT := .46
+
+// Cast a ray through the pointer. pick returns the nearest bone's
+// index, or -1 over empty space. Keep that choice during a drag.
+fn ray() -> vec3 = normalize(cam.ray(mouse.ndc))
+on hover: selected = model.pick(cam.eye, ray(), PICK_RADIUS)
+on press left: selected = model.pick(cam.eye, ray(), PICK_RADIUS)
+
+// Remove the depth component so we can compare two directions on
+// the screen. Use the cross product to choose clockwise or counterclockwise.
+fn across(v: vec3) -> vec3 = normalize(v - cam.back * dot(v, cam.back))
+fn turn(bone: int) -> void
+  let joint = model.position[bone], aim = ray()
+  let closest = cam.eye + aim * dot(joint - cam.eye, aim)
+  let a = across(model.endpoint[bone] - joint), b = across(closest - joint)
+  let angle = acos(clamp(dot(a, b), -1, 1)) * sign(dot(cross(a, b), cam.back))
+  model.rotate(bone, quat(cam.back, clamp(angle, -TURN_STEP, TURN_STEP)))
+
+on drag
+  let way = normalize(cam.up * mouse.dy - cam.right * mouse.dx)
+  if mouse.button == "right": cam.dolly(sign(way.y) * MOVE_STEP)
+  else if selected >= 0: turn(selected)
+  else: cam.orbit(cross(cam.back, way), ORBIT_STEP)
+
+// A quaternion describes a rotation about an axis. Children follow
+// their parent automatically when model.rotate updates the hierarchy.
+fn roll(angle: float) -> void
+  if selected >= 0
+    let axis = normalize(model.endpoint[selected] - model.position[selected])
+    model.rotate(selected, quat(axis, angle))
+  else: cam.rotate(cam.back, -angle)
+on key "left": roll(-TURN_STEP)
+on key "right": roll(TURN_STEP)
+on key "w": cam.pan(-cam.back, MOVE_STEP)
+on key "s": cam.pan(cam.back, MOVE_STEP)
+on key "a": cam.pan(-cam.right, MOVE_STEP)
+on key "d": cam.pan(cam.right, MOVE_STEP)
+on key "up": cam.pan(cam.up, MOVE_STEP)
+on key "down": cam.pan(-cam.up, MOVE_STEP)
+on key "r"
+  model = rig("robot.dae")
+  selected = -1
+  cam.reset()
+
+// From std/skin.gpu. Reconstruct each vertex in the rest pose, then
+// blend rotations and translations. Keep quaternion signs consistent
+// so opposite representations of the same rotation cannot cancel.
+// Dual quaternion skinning for a rig with up to four influences per vertex.
+fn rotateBy(q: vec4, p: vec3) -> vec3 = p + 2 * cross(cross(p, q.xyz) - q.w * p, q.xyz)
+fn skin(rigged: Rig, offset: vec3 = (0, 0, 0)) -> Mesh
+  let m = rigged.mesh, joints = rigged.position, rotations = rigged.rotation
+  let bind = fill(m.count, vec3(0)), points = fill(m.count, vec3(0)), normals = fill(m.count, vec3(0))
+  gpu for i in m.count
+    let w = m.skinWeights[i]
+    bind[i] = w.x * m.v0[i] + w.y * m.v1[i] + w.z * m.v2[i] + w.w * m.v3[i]
+  gpu for i in m.count
+    let ids = m.skinIndices[i], weights = m.skinWeights[i], real = vec4(0), dual = vec4(0)
+    for k in 4
+      let j = ids[k], q = rotations[j], t = joints[j] + offset
+      if dot(q, rotations[ids.x]) < 0: q = -q
+      real += q * weights[k]
+      dual += .5 * (q.w * t + cross(t, q.xyz), -dot(t, q.xyz)) * weights[k]
+    let mag = length(real)
+    real /= mag; dual /= mag
+    let p = bind[i], shift = 2 * (cross(real.xyz, dual.xyz) + real.w * dual.xyz - dual.w * real.xyz)
+    points[i] = p + 2 * cross(real.xyz, cross(real.xyz, p) + real.w * p) + shift
+    normals[i] = normalize(rotateBy(real, m.normal[i]))
+  return mesh(points, normal: normals, uv: m.uv)
+
+// The skin function blends up to four weighted joint transforms per
+// vertex. The skeleton uses one transform per line segment instead.
+fn shade(normal: vec3) -> vec3
+  let light = max(0, dot(normalize(normal), unit(SUN)))
+  return CLAY * mix(AMBIENT, 1, light)
+fn bonePoint(pos: vec3, boneIndex: float) -> vec3
+  return model.position[boneIndex] + rotateBy(model.rotation[boneIndex], pos)
+fn boneColor(boneIndex: float) -> vec3 = ACTIVE if round(boneIndex) == selected else BONE
+
+// Disable depth testing for the lines so we can see inside the mesh.
+draw skin(model) with shade
+draw model.skeleton with bonePoint, boneColor, depth: false

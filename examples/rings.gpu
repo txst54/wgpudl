@@ -1,0 +1,43 @@
+// Start here. Change BASE_COLOR to (1, 0, .2) for pink rings.
+// The playground runs edits automatically. Reset restores the file.
+// Two slashes start a comment. canvas takes width and height in pixels.
+canvas(640, 360)
+
+// A name bound with := is read-only. These values have no changing
+// inputs, so they stay constant. Edit their definitions to experiment.
+BASE_COLOR: vec3 := (.12, 0, .85)  // Red, green, blue
+FREQUENCY := 28                    // Double it for twice as many rings
+FRINGE_PIXELS := 3                 // Horizontal offset of the glow
+GLOW_STRENGTH := .25
+
+// param creates a slider. speed starts at 2 and ranges from -5 to 5.
+// Try zero to freeze the rings or a negative speed to reverse them.
+param speed: float = 2 in -5..5
+
+// fn names a function. The type after r describes its input. The type
+// after -> describes its result. Use = for a one-line function.
+// time counts seconds. cos swings from -1 to 1. Multiplying by .5 and
+// adding .5 maps that to a brightness between 0 and 1.
+fn wave(r: float) -> float = .5 + .5 * cos(FREQUENCY * r - time * speed)
+
+// The GPU supplies uv per pixel. vec2 holds two numbers, x and y.
+// (0, 0) is the top left and (1, 1) is the bottom right.
+// Subtract .5 to center the pattern. Stretch x by the aspect ratio
+// before measuring distance so the circles stay round on wide screens.
+fn rings(uv: vec2) -> vec3
+  let centered = (uv - .5) * (width / height, 1)
+  let green = wave(length(centered))
+  return BASE_COLOR + (0, green, 0)
+
+// Indent a multi-line body. let names a value and infers its type.
+// sample asks for an image of rings. Both reads share one render pass.
+// .rgb selects all three channels. .g takes only the green channel.
+fn glow(uv: vec2) -> vec3
+  let offset = (FRINGE_PIXELS / width, 0)
+  let color = sample(rings, uv).rgb
+  let shiftedGreen = sample(rings, uv + offset).g
+  return color + GLOW_STRENGTH * shiftedGreen
+
+// Every frame, draw covers the screen with glow. The compiler sees
+// sample(rings, ...) and runs rings first. Try drawing rings directly.
+draw screen with glow
