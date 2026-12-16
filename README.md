@@ -17,7 +17,13 @@ Here the slider and clock go straight into the first pass. The second reads its 
 
 Run `python3 -m http.server 8000` from this checkout and open the [playground](http://localhost:8000/examples/playground.html) in a WebGPU browser. Select the example name to switch demos. Edit the source alongside the live render. Changes run locally after half a second, or immediately with Ctrl/⌘ + Enter. A compilation error keeps the last successful preview visible.
 
-The [Cornell box](examples/pathtracer.gpu) is a standalone, 98-line path tracer. It traces up to ten bounces and accumulates one new sample per pixel each frame. Try changing `emission`, drag to look around, scroll to zoom or press R to reset. The sample count restarts whenever the camera changes.
+Start with [Rings](examples/rings.gpu). Change `FREQUENCY` to 14 and watch the rings spread apart. The examples use uppercase names for read-only settings defined with `:=`. Use `param` for a slider and `let` for state that can change. Comments beginning with `//` explain each step.
+
+- [Minecraft](examples/minecraft.gpu) generates the original terrain around the camera. Drag to look and use WASD to move. Press F to switch between flying and walking. Space rises or jumps, Shift descends and R returns to the starting point.
+- [Skinning](examples/skinning.gpu) loads [robot.dae](examples/robot.dae). Keep both files together if you download the script. Hover a blue bone to highlight it, drag to pose it, or use the left and right arrows to twist it. Drag empty space to orbit. R restores the original pose.
+- [Menger](examples/menger.gpu) starts at level 3. Press 1–4 to change detail. Drag to look around or right-drag to spin the sponge.
+
+The [Cornell box](examples/pathtracer.gpu) is a standalone path tracer with 100 lines of code, excluding blank lines and full-line comments. It traces up to ten bounces and accumulates one new sample per pixel each frame. Try changing `EMISSION`, drag to look around, scroll to zoom or press R to reset. The sample count restarts whenever the camera changes.
 
 The [editor](examples/playground.html) keeps a separate draft for each example in the current tab. **Reset** restores the selected example. **Download** saves the edited `.gpu` file. Link to a specific demo with [`?example=waves`](http://localhost:8000/examples/playground.html?example=waves).
 

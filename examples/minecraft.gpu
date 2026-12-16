@@ -1,0 +1,146 @@
+// Drag to look, WASD to move, R to reset. Start in flight with
+// Space to rise and Shift to descend. F toggles walking and jumping.
+canvas(800, 600, title: "Minecraft")
+SIZE := 64             // Blocks per chunk edge
+RADIUS := 1            // One surrounding ring gives a 3 by 3 window
+SEED := 42
+MAX_HEIGHT := 100
+ROCK_LINE := 50
+SNOW_LINE := 75
+GRASS := (.51, .68, .34)
+STONE := (.57, .56, .53)
+SNOW := (.98, .98, .96)
+SKY := (.76, .85, .91)
+SUN := (-1, 1, -.7)
+AMBIENT := .53
+GRAIN := .1
+HASH_Y := 31
+HASH_Z := 71
+SEED_SCALE := 4019
+
+// The original height map blends random hills at three scales.
+// memo reuses earlier results within the runtime's bounded cache.
+// Random values depend on world coordinates, so a chunk always
+// looks the same when you return, even after it leaves the cache.
+type HeightMap = int[]
+memo fn corner(x: int, z: int, step: int) -> float
+  return random("{x},{z * HASH_Y},{step * HASH_Z} {SEED * SEED_SCALE}").next() * MAX_HEIGHT
+fn noise(x: int, z: int, i: int, j: int, step: int) -> float
+  let u = i % step / step, v = j % step / step
+  let a = x + j - j % step, b = z + i - i % step
+  let left = (1-u)*(1-v)*corner(a,b,step) + u*(1-v)*corner(a,b+step,step)
+  return left + (1-u)*v*corner(a+step,b,step) + u*v*corner(a+step,b+step,step)
+
+fn elevation(x: int, z: int, i: int, j: int) -> int
+  let small = noise(x, z, i, j, SIZE / 4)
+  let medium = noise(x, z, i, j, SIZE / 2)
+  let large = noise(x, z, i, j, SIZE)
+  return floor((small + 3 * medium + 4 * large) / 8)
+
+memo fn heights(x: int, z: int) -> HeightMap
+  return [elevation(x-SIZE, z-SIZE, i, j) for i in 0..SIZE for j in 0..SIZE]
+
+// Chunk coordinates name the center block. Round down after adding
+// half a block so negative coordinates work the same as positive ones.
+fn chunk(p: float) -> int = floor((p + .5) / SIZE + .5) * SIZE
+fn ground(x: float, z: float) -> float
+  let cx = chunk(x), cz = chunk(z)
+  let col = floor(x + .5) - cx + SIZE/2, row = floor(z + .5) - cz + SIZE/2
+  return heights(cx, cz)[row * SIZE + col] + .5
+
+// Move the eye in world units per second. Gravity acts only on foot.
+// Check each horizontal axis separately so you can slide along a wall.
+UP := (0, 1, 0)
+EYE_HEIGHT := 1.8
+CONTACT_EPSILON := .0001  // Allow for rounding in camera coordinates
+FLY_SPEED := 24
+WALK_SPEED := 6
+GRAVITY := 24
+JUMP_SPEED := 8
+LOOK_RATE := .005
+PITCH_LIMIT := 1.5
+MAX_DT := .05
+START := (15, 61, 18)
+let cam = camera(eye: START, target: START + (1, -.5, 0), fov: 65)
+let flying = true, velocity = 0, grounded = false
+on key "r"
+  cam.reset()
+  flying = true
+  velocity = 0
+on key "f"
+  flying = not flying
+  grounded = false
+  velocity = 0
+on key "space": if not flying and grounded: velocity = JUMP_SPEED
+on drag
+  cam.rotate(UP, -mouse.dx * LOOK_RATE)
+  let pitch = asin(clamp(-cam.back.y, -1, 1))
+  cam.rotate(cam.right, clamp(pitch - mouse.dy*LOOK_RATE, -PITCH_LIMIT, PITCH_LIMIT) - pitch)
+
+fn canEnter(x: float, z: float, eyeY: float) -> bool
+  return ground(x, z) + EYE_HEIGHT <= eyeY + CONTACT_EPSILON
+
+on frame
+  let step = min(dt, MAX_DT), p = cam.eye
+  let forward = -cam.back if flying else normalize(-cam.back * (1, 0, 1))
+  let move = forward * (held("w") - held("s")) + cam.right * (held("d") - held("a"))
+  if flying: move += UP * (held("space") - held("shift"))
+  let delta = normalize(move) * step * (FLY_SPEED if flying else WALK_SPEED)
+  if flying or canEnter(p.x + delta.x, p.z, p.y): p.x += delta.x
+  if flying or canEnter(p.x, p.z + delta.z, p.y): p.z += delta.z
+  if not flying: velocity -= GRAVITY * step
+  let floorY = ground(p.x, p.z) + EYE_HEIGHT
+  p.y += delta.y + velocity * step
+  grounded = p.y <= floorY + CONTACT_EPSILON
+  if grounded: velocity = 0
+  p.y = max(floorY, p.y)
+  cam.eye = p
+
+// One box per column covers all the buried blocks. The fragment
+// function below still colors every exposed block by its own height.
+let cube = box()
+memo fn columns(x: int, z: int) -> vec3[]
+  let h = heights(x, z)
+  return [(x - SIZE/2 + k % SIZE, h[k], z - SIZE/2 + floor(k / SIZE)) for k in 0..h.len]
+
+fn place(pos: vec3, column: vec3) -> vec3
+  let y = (pos.y + .5) * (column.y + 1) - .5
+  return (column.x + pos.x, y, column.z + pos.z)
+
+// Blend random gradients at the four corners of a square. This
+// gives the original blocks their fine, continuous surface texture.
+HASH_AXIS := (12.9898, 78.233)
+HASH_SCALE := 43758.5453123
+FINE := 8
+COARSE := 2
+// Per-block procedural materials, evaluated at each fragment.
+fn gradient(p: vec2, corner: vec2, seed: float) -> float
+  let angle = tau * fract(sin(seed + dot(corner, HASH_AXIS)) * HASH_SCALE)
+  return dot((cos(angle), sin(angle)), p - corner)
+fn smooth(a: float, b: float, t: float) -> float = (b - a) * (3 - 2 * t) * t * t + a
+fn perlin(seed: float, p: vec2) -> float
+  let lo = floor(p), hi = ceil(p), t = p - lo
+  let a = smooth(gradient(p,lo,seed), gradient(p,(hi.x,lo.y),seed), t.x)
+  let b = smooth(gradient(p,(lo.x,hi.y),seed), gradient(p,hi,seed), t.x)
+  return smooth(a, b, t.y)
+
+// Fade into the sky before the edge of the loaded window. Moving
+// across a boundary requests only the newly visible row or column.
+FOG_END := RADIUS * SIZE - 1
+FOG_START := FOG_END * .55
+fn terrain(place: vec3, normal: vec4) -> vec3
+  let block = floor(place - normal.xyz * .01 + .5)
+  let color = GRASS if block.y < ROCK_LINE else STONE if block.y < SNOW_LINE else SNOW
+  let light = AMBIENT + (1-AMBIENT) * max(0, dot(unit(SUN), normal.xyz))
+  // Pick the two axes along the visible face and repeat every block.
+  let face = place.xz if normal.y != 0 else place.xy if normal.z != 0 else place.zy
+  let uv = fract(face + .5)
+  let seed = block.x + block.y * HASH_Y + block.z * HASH_Z
+  let grain = perlin(seed, uv * (FINE if block.y < ROCK_LINE else COARSE))
+  let fog = smoothstep(FOG_START, FOG_END, length(place.xz - cam.eye.xz))
+  return mix(color * light + grain * GRAIN, SKY, fog)
+
+draw screen with uv -> SKY
+for x in -RADIUS..=RADIUS for z in -RADIUS..=RADIUS
+  let cx = chunk(cam.eye.x) + x * SIZE, cz = chunk(cam.eye.z) + z * SIZE
+  draw cube with place, terrain, column: columns(cx, cz)

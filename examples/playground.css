@@ -1,4 +1,5 @@
 * { box-sizing: border-box }
+/* Shared layout, separate page and syntax colors for each theme. */
 :root {
   --paper: white; --ink: #171717; --gray: #686873; --faint: #a4a4ab;
   --keyword: #a32b48; --type: #11676c; --number: #8d4d16; --fn: #364e9c;
@@ -20,6 +21,7 @@ svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width:
 select { appearance: none; text-transform: none; font: 48px/1 ui-serif,Georgia,Cambria,'Times New Roman',serif; padding-right: 36px; field-sizing: content; max-width: 100% }
 option { font: 16px Arial,sans-serif; background: var(--paper); color: var(--ink) }
 #heading svg { margin-left: -28px; pointer-events: none }
+/* Let both columns shrink so long code scrolls inside the editor. */
 main { display: grid; grid-template-columns: 1fr 1fr; gap: 3vw; flex: 1; min-height: 0 }
 section { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
 footer { padding: 10px 0; color: var(--gray); font-size: 13px; gap: 12px }
@@ -35,6 +37,8 @@ gpu-app canvas:active { cursor: grabbing }
 gpu-app pre { margin: 0; font-size: 12px !important; pointer-events: none }
 gpu-app > div { max-width: 90%; overflow: auto }
 #error { max-height: 35%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--keyword); margin: 0 }
+/* Keep all three layers on the same font metrics and line spacing.
+   The transparent textarea still owns the caret and selection. */
 #editor { position: relative; flex: 1; min-height: 0; --gutter: 38px }
 #editor > * { position: absolute; inset: 0 0 0 var(--gutter); margin: 0; border: 0; padding: 0; font: 13px/21px 'SFMono-Regular',Consolas,'Liberation Mono',monospace; font-variant-ligatures: none; tab-size: 2; white-space: pre; overflow: hidden }
 #editor #gutter { inset: 0 auto 0 0; width: var(--gutter); color: var(--faint); user-select: none }
@@ -43,6 +47,7 @@ gpu-app > div { max-width: 90%; overflow: auto }
 #paint { pointer-events: none }
 .comment { color: var(--gray) } .keyword { color: var(--keyword) } .number { color: var(--number) }
 .type, .string { color: var(--type) } .fn { color: var(--fn) }
+/* On small screens keep the preview above the editable source. */
 @media(max-width: 850px) {
   body { padding: 12px 18px; font-size: 13px }
   header { gap: 16px } #heading { margin: 8px 0 14px }

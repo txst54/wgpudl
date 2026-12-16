@@ -1,12 +1,17 @@
 // Press 1–4 to change detail. Level 1 is a cube. Each extra level
 // replaces every cube with 20 smaller ones, so cost rises quickly.
-canvas(800, 600, clear: #005f5f, origin: "bottom-left", title: "WebGL - Menger")
+canvas(720, 540, clear: #e6e7e5, title: "Menger sponge")
 
 // Change these read-only settings to tune the scene and controls.
 CUBE_SIZE := 1
-GROUND_SIZE := 10000
-TILE_SIZE := 5
-LIGHT_POSITION: vec4 := (-10, 10, -10, 1)
+GROUND_SIZE := 100
+CUBE_GRAY := .82
+SUN := (.35, 1, .65)
+AMBIENT := .38
+BACKDROP := (.902, .906, .898)
+SHADOW := (.57, .58, .58)
+GROUND_Y := -.84
+SHADOW_RADIUS := .92
 MOVE_STEP := .1
 ROLL_STEP := .1
 LOOK_STEP := .05
@@ -17,8 +22,8 @@ STOP_SPEED := .01
 
 // let holds changing state. mat4() starts with no transformation.
 // spin stores horizontal and vertical rotation per timer tick.
-let cam = camera(eye: (0, 0, -6))
-let level: int = 1, world = mat4(), spin: float[2] = [0, 0]
+let cam = camera(eye: (1.7, 1.25, 2.4))
+let level: int = 3, world = mat4(), spin: float[2] = [0, 0]
 
 // Split each axis into thirds. -1..=1 includes both endpoints.
 // Keep corners and edges, dropping the center and six face centers.
@@ -40,7 +45,7 @@ fn sponge(center: vec3, size: float, depth: int, hidden: vec3[] = []) -> Mesh
 // := tracks dependencies. Changing level rebuilds the mesh.
 // Turning the camera leaves the geometry alone.
 cube := sponge((0, 0, 0), CUBE_SIZE, level)
-let ground = plane((0, -2, 0), GROUND_SIZE)
+let ground = plane((0, GROUND_Y, 0), GROUND_SIZE)
 
 fn turn() -> void
   world *= euler(-spin[0], -spin[1])
@@ -74,34 +79,22 @@ on key "down": cam.pan(cam.up, -MOVE_STEP)
 on key "left": cam.rotate(cam.back, ROLL_STEP)
 on key "right": cam.rotate(cam.back, -ROLL_STEP)
 
-// Type aliases describe what a vector represents. The vertex functions
-// project mesh positions into the camera view. Only the cube uses world.
-// clip maps the camera's depth range of -1..1 to WebGPU's 0..1.
-type ClipPoint = vec4
-type Color = vec3
-fn clip(p: vec4) -> ClipPoint = (p.xy, (p.z / p.w * .5 + .5) * p.w, p.w)
-fn turnPoint(pos: vec3) -> ClipPoint = clip(cam.proj * cam.view * world * (pos, 1))
-fn groundPoint(pos: vec3) -> ClipPoint = clip(cam.proj * cam.view * (pos, 1))
+// A vertex function returning vec3 gets camera projection for free.
+// The fourth coordinate 1 marks a position. Use 0 for a direction
+// so translating the mesh never changes which way a face points.
+fn turnPoint(pos: vec3) -> vec3 = (world * (pos, 1)).xyz
+fn facing(normal: vec4) -> vec3 = (world * (normal.xyz, 0)).xyz
 
-// A parameter named lightDir asks for this function's result.
-// The GPU blends vertex values across each triangle. The dot product
-// measures how directly the face points toward the light.
-fn lightDir(pos: vec3) -> vec4 = LIGHT_POSITION - (pos, 1)
-fn diffuse(light: vec4, normal: vec4) -> float = abs(dot(normalize(light), normalize(normal)))
+// One gray material. The angle to the light separates the faces.
+// Darken the tunnels as the surface recedes from the outer shell.
+fn shade(pos: vec3, normal: vec4, facing: vec3) -> vec3
+  let light = max(0, dot(facing, unit(SUN)))
+  let depth = abs(dot(pos, normal.xyz)) / (CUBE_SIZE / 2)
+  return vec3(CUBE_GRAY * mix(AMBIENT, 1, light) * mix(AMBIENT, 1, depth))
 
-// The mesh supplies a normal perpendicular to each face. Color the
-// X, Y and Z faces red, green and blue, then scale by brightness.
-fn shade(lightDir: vec4, normal: vec4) -> Color
-  let color = (0, 0, 1)
-  if abs(normal.y) == 1: color = (0, 1, 0)
-  if abs(normal.x) == 1: color = (1, 0, 0)
-  return color * diffuse(lightDir, normal)
+// Fade a small shadow into the same neutral color as the background.
+fn studio(pos: vec3) -> vec3
+  return mix(SHADOW, BACKDROP, smoothstep(0, SHADOW_RADIUS, length(pos.xz)))
 
-// Alternate even and odd tiles. A single float produces grayscale.
-fn checker(pos: vec3, lightDir: vec4) -> float
-  let tile = floor(pos.x / TILE_SIZE) + floor(pos.z / TILE_SIZE)
-  return tile % 2 * diffuse(lightDir, (0, 1, 0, 1))
-
-// Each draw pairs a mesh with its position and color functions.
 draw cube with turnPoint, shade
-draw ground with groundPoint, checker
+draw ground with studio, cull: false

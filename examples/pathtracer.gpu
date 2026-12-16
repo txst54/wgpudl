@@ -1,95 +1,143 @@
-// Cornell box. Drag to look around, scroll to zoom, R to reset.
+// Cornell box. Drag to look, scroll to zoom, press R to reset.
+// Try a blue lamp with EMISSION := (4, 8, 16). Watch the noise
+// fade as the renderer averages more light paths at each pixel.
 canvas(720, 540, title: "Cornell box")
-let look = vec2(0), zoom = .94, restart = true
+
+// := binds a read-only value. Dimensions measure from the center
+// to the edge. The lamp sits on the ceiling in the horizontal XZ plane.
+ROOM := (1.35, 1, 1.35)
+EMISSION := (14, 12, 9)
+LIGHT_CENTER := (0, -.19); LAMP := (.46, .34)
+LEFT_WALL := (.79, .075, .045); RIGHT_WALL := (.045, .56, .41)
+PLASTER := .74; DARK_TILE := .38; TILES_PER_UNIT := 4
+
+// A sphere packs its center in xyz and its radius in w.
+// To rest on the floor, set y to radius minus ROOM.y.
+MIRROR := (-.60, -.46, -.49, .54); GLASS := (.55, -.52, -.06, .48)
+REFLECTANCE := .94
+ABSORPTION := (.26, .045, .02)  // Glass absorbs red most strongly
+IOR := 1.5                      // Glass index of refraction
+F0 := ((IOR - 1) / (IOR + 1)) ** 2  // Reflection at normal incidence
+
+// let holds state that input events can change. Moving the camera
+// invalidates the old image, so each handler starts a fresh average.
+EYE := (0, 0, 1.34); START_ZOOM := .94
+DRAG_RATE := (.003, -.003); LOOK_LIMIT := .65
+WHEEL_RATE := .001; ZOOM_RANGE := (.35, 1.2)
+let look = vec2(0), zoom = START_ZOOM, restart = true
 on drag
-  look = clamp(look + mouse.delta * (.003,-.003), -.65, .65)
+  look = clamp(look + mouse.delta * DRAG_RATE, -LOOK_LIMIT, LOOK_LIMIT)
   restart = true
 on wheel
-  zoom = clamp(zoom * exp(.001 * mouse.wheel), .35, 1.2)
+  zoom = clamp(zoom * exp(WHEEL_RATE * mouse.wheel), ZOOM_RANGE.x, ZOOM_RANGE.y)
   restart = true
-on key "r": look = vec2(0); zoom = .94; restart = true
+on key "r": look = vec2(0); zoom = START_ZOOM; restart = true
 
-let room = (1.35, 1, 1.35), emission = (14, 12, 9)
-let lightCenter = (0, -.19), lamp = (.46, .34)
-let mirror = (-.60, -.46, -.49), glass = (.55, -.52, -.06)
+// Lower BOUNCES for faster previews. Give each bounce five random
+// numbers (two for the lamp, two for direction, one for glass).
+// Reserve two more for camera jitter and leave a gap between frames.
+BOUNCES := 10; DRAWS := 5
+STRIDE := BOUNCES * DRAWS + 3
+EPSILON := .0001    // Ignore hits too close to the ray's starting point
+MISS := 100         // Farther than any wall
+MIN_DIRECTION := .0000001; POLE_LIMIT := .999999
 
+// Mix the pixel coordinates with a seed to get a repeatable number
+// in [0, 1). These multipliers scramble nearby pixels independently.
+HASH_SCALE := (.1031, .103, .0973); HASH_BIAS := 33.33
 fn random(seed: float) -> float
-  let p = fract((fragCoord.xy, seed) * (.1031, .103, .0973))
-  p += dot(p, p.yzx + 33.33)
+  let p = fract((fragCoord.xy, seed) * HASH_SCALE)
+  p += dot(p, p.yzx + HASH_BIAS)
   return fract((p.x + p.y) * p.z)
 
-fn sphereT(o: vec3, d: vec3, center: vec3, radius: float) -> float
-  let v = center - o, b = dot(v,d), disc = b*b - dot(v,v) + radius*radius
-  if disc <= 0: return 100
+// A ray starts at o and travels in unit direction d. Solve for the
+// distance to a sphere. From inside the glass only the exit is ahead.
+fn sphereT(o: vec3, d: vec3, ball: vec4) -> float
+  let v = ball.xyz - o, b = dot(v, d), disc = b*b - dot(v, v) + ball.w*ball.w
+  if disc <= 0: return MISS
   let r = sqrt(disc)
-  return b-r if b-r > .0001 else b+r if b+r > .0001 else 100
-fn nearest(o: vec3, d: vec3) -> vec2
-  return (sphereT(o,d,mirror,.54), sphereT(o,d,glass,.48))
+  return b-r if b-r > EPSILON else b+r if b+r > EPSILON else MISS
+fn distances(o: vec3, d: vec3) -> vec2 = (sphereT(o, d, MIRROR), sphereT(o, d, GLASS))
 
-// Sample the ceiling panel explicitly at each diffuse bounce.
+// Pick a point on the lamp. A closer sphere blocks the light.
+// Scale by the lamp area, the angles at both ends and inverse
+// squared distance. Many samples across the lamp give soft shadows.
 fn direct(p: vec3, n: vec3, seed: float) -> vec3
-  let q = lightCenter + lamp * (2 * (random(seed), random(seed+1)) - 1)
-  let v = (q.x, 1, q.y) - p, d = unit(v)
-  if min(nearest(p,d)) < length(v): return vec3(0)
-  let area = 4 * lamp.x * lamp.y
-  return emission * area * max(0,dot(n,d)) * d.y / (pi * dot(v,v))
+  let q = LIGHT_CENTER + LAMP * (2 * (random(seed), random(seed+1)) - 1)
+  let v = (q.x, ROOM.y, q.y) - p, d = unit(v)
+  if min(distances(p, d)) < length(v): return vec3(0)
+  let area = 4 * LAMP.x * LAMP.y
+  return EMISSION * area * max(0, dot(n,d)) * d.y / (pi * dot(v,v))
 
-// Only count lamp hits that direct lighting did not already sample.
+// Follow one path. weight tracks how much light survives each bounce.
+// radiance adds up the light that makes it back to the camera.
 fn trace(d: vec3, seed: float) -> vec3
-  let o = (0, 0, 1.34), weight = vec3(1), radiance = vec3(0), specular = true
-  for bounce in 10
-    let key = seed + 5*bounce, balls = nearest(o,d)
-    let planes = (room-sign(d)*o)/max(abs(d),vec3(.0000001))
-    let wall = min(planes)
-    let t = min(wall,min(balls)), p = o+t*d
+  let o = EYE, weight = vec3(1), radiance = vec3(0), specular = true
+  for bounce in BOUNCES
+    // Find the first wall or ball. Clamp the divisor for parallel rays.
+    let key = seed + DRAWS*bounce, balls = distances(o, d)
+    let planes = (ROOM - sign(d)*o) / max(abs(d), vec3(MIN_DIRECTION))
+    let wall = min(planes), t = min(wall, min(balls)), p = o + t*d
     if t == wall
-      let n = -sign(d) * step(planes,vec3(t))
-      if n.y < 0 and max(abs(p.xz-lightCenter)/lamp) < 1
-        if specular: radiance += weight * emission
+      // n points into the room. Count a lamp hit only if direct()
+      // didn't already sample it at the preceding bounce.
+      let n = -sign(d) * step(planes, vec3(t))
+      if n.y < 0 and max(abs(p.xz - LIGHT_CENTER) / LAMP) < 1
+        if specular: radiance += weight * EMISSION
         break
-      let paint = vec3(.74)
-      if n.x > 0: paint = (.79,.075,.045)
-      if n.x < 0: paint = (.045,.56,.41)
-      if n.y > 0 and (floor(4*p.x) + floor(4*p.z)) % 2 == 0: paint = vec3(.38)
+      let paint = vec3(PLASTER)
+      if n.x > 0: paint = LEFT_WALL
+      if n.x < 0: paint = RIGHT_WALL
+      if n.y > 0 and (floor(TILES_PER_UNIT*p.x) + floor(TILES_PER_UNIT*p.z)) % 2 == 0: paint = vec3(DARK_TILE)
       weight *= paint
-      o = p + n*.0002
-      radiance += weight * direct(o,n,key)
-      let z = 1.999998*random(key+2)-.999999, a = tau*random(key+3)
-      d = unit(n + (sqrt(1-z*z)*(cos(a),sin(a)),z))
+      o = p + n * (2 * EPSILON)
+      radiance += weight * direct(o, n, key)
+      // Add a random unit vector to the normal for a diffuse bounce.
+      // Avoid the exact poles so the sum cannot vanish there.
+      let z = 2*POLE_LIMIT*random(key+2) - POLE_LIMIT, a = tau*random(key+3)
+      d = unit(n + (sqrt(1-z*z)*(cos(a), sin(a)), z))
       specular = false
     else
       specular = true
       if t == balls.x
-        d = reflect(d,unit(p-mirror))
-        weight *= .94
+        d = reflect(d, unit(p - MIRROR.xyz))
+        weight *= REFLECTANCE
       else
-        // Schlick reflection, Snell refraction and total internal reflection.
-        let outward = unit(p-glass), entering = dot(d,outward) < 0
+        // Glass can reflect or bend a ray. Flip the normal and the
+        // index ratio on the way out. k <= 0 forces reflection.
+        let outward = unit(p - GLASS.xyz), entering = dot(d, outward) < 0
         let n = outward if entering else -outward
-        let eta = 1/1.5 if entering else 1.5
-        let c = clamp(-dot(d,n),0,1), k = 1 - eta*eta*(1-c*c)
-        if k <= 0 or random(key+4) < .04 + .96*(1-c)**5: d = reflect(d,n)
+        let eta = 1/IOR if entering else IOR
+        let c = clamp(-dot(d,n), 0, 1), k = 1 - eta*eta*(1-c*c)
+        if k <= 0 or random(key+4) < F0 + (1-F0)*(1-c)**5: d = reflect(d,n)
         else: d = unit(eta*d + (eta*c-sqrt(k))*n)
-        if not entering: weight *= exp(-t*(.26,.045,.02))
-      o = p + .0002*d
+        if not entering: weight *= exp(-t * ABSORPTION)
+      o = p + (2 * EPSILON) * d
   return radiance
 
+// Film describes the data saved for each pixel. previous reads this
+// pass one frame ago. Jitter moves the sample inside the pixel so
+// averaging smooths edges as well as lighting.
 struct Film
   mean: vec3, count: float
 fn accumulate(uv: vec2) -> Film
-  let old = previous(uv)
-  let count = 1 if restart else old.count + 1
-  let seed = count * 53, jitter = (random(seed),random(seed+1)) - .5
+  let old = previous(uv), count = 1 if restart else old.count + 1
+  let seed = count * STRIDE, jitter = (random(seed), random(seed+1)) - .5
   let pixel = ((uv-.5)*(width,height) + jitter) * (2,-2)/height
   let forward = unit((look,-1)), right = unit(cross(forward,(0,1,0)))
-  let up = cross(right,forward)
-  let ray = unit(forward + zoom*(pixel.x*right + pixel.y*up))
+  let ray = unit(forward + zoom*(pixel.x*right + pixel.y*cross(right,forward)))
   let light = trace(ray,seed+2)
   return Film(light if restart else mix(old.mean,light,1/count),count)
+
+// sample schedules accumulate before display. Compress bright colors
+// into 0..1 and brighten midtones for the screen.
+DISPLAY_EXPONENT := .4545
 fn display(uv: vec2) -> vec3
   let color = sample(accumulate,uv).mean
-  return (color / (1 + color)) ** .4545
+  return (color / (1 + color)) ** DISPLAY_EXPONENT
 
+// The CPU requests a draw every frame. Track samples per pixel (spp)
+// here too so the label never has to read data back from the GPU.
 let samples = 0
 on frame
   draw screen with display

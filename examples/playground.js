@@ -1,9 +1,16 @@
 import '../dist/wgpudl.js'
 
+// Each key names a .gpu file next to this page. The first example
+// opens by default. The two strings supply the title and controls.
+const EDIT_DELAY_MS = 500
+const DOWNLOAD_LIFETIME_MS = 1000
+const INDENT = '  '
 const $ = id => document.getElementById(id)
 const code = $('code'), stage = $('stage'), picker = $('example')
 const examples = {
   pathtracer: ['Path tracer', 'Drag to look · Scroll to zoom · R to reset'],
+  minecraft: ['Minecraft', 'Drag to look · WASD move · F fly/walk · Space rise/jump · Shift descend · R reset'],
+  skinning: ['Skinning', 'Drag a bone to pose · Drag outside to orbit · Arrows twist · R reset'],
   menger: ['Menger sponge', '1–4 level · WASD move · Drag to look · Right-drag to spin'],
   waves: ['Wave mesh', 'Drag to orbit · Adjust amplitude in the preview'],
   echo: ['Particle echo', 'Typed frame history'],
@@ -23,6 +30,8 @@ const tokens = {
   number: /(?:\b\d+(?:\.\d+)?|\.\d+)\b|#[\da-fA-F]{6}/, fn: /\b\w+(?=\s*\()/,
 }
 const pattern = new RegExp(Object.values(tokens).map(re => '(' + re.source + ')').join('|'), 'g')
+// Each match has one capture per token type. Insert plain text between
+// matches so source typed into the editor can never become HTML.
 function highlight() {
   const text = code.value, fragment = document.createDocumentFragment()
   let start = 0
@@ -41,6 +50,8 @@ function highlight() {
   $('filename').textContent = picker.value + '.gpu' + (text === original ? '' : ' *')
   scrollCode()
 }
+// Only the textarea scrolls directly. The line numbers follow it
+// vertically while the colored copy follows both axes.
 function scrollCode() {
   $('paint').scrollTo(code.scrollLeft, code.scrollTop)
   $('gutter').scrollTop = code.scrollTop
@@ -67,6 +78,7 @@ function status(text, style = '') {
   $('status').textContent = text
   $('status').className = style
 }
+// Scale the visible canvas to fit while preserving its render resolution.
 function fit() {
   if (!current?.app || !stage.clientHeight) return
   const el = current, canvas = el.querySelector('canvas')
@@ -89,6 +101,8 @@ function cancel() {
   discard(pending)
   pending = null
 }
+// Each edit starts a new inline gpu-app. Watch its error element so
+// an invalid draft can leave the previous working preview on screen.
 function run() {
   if (code.disabled) return
   cancel()
@@ -123,14 +137,18 @@ function run() {
   }), {once:true})
   stage.append(el)
 }
+// Keep one draft per example in this tab. The map also works when
+// browser storage is unavailable. Wait for a pause before compiling.
 function edit() {
   cancel()
   drafts.set(picker.value, code.value)
   try { sessionStorage.setItem('gpu:'+picker.value, code.value) } catch {}
   highlight()
   status('Edited')
-  timer = setTimeout(run, 500)
+  timer = setTimeout(run, EDIT_DELAY_MS)
 }
+// Fetch the original even when a draft exists so Reset can restore it.
+// A slower request for a previous selection must never replace a newer one.
 async function openExample() {
   const name = picker.value, id = ++loadID
   cancel()
@@ -169,7 +187,7 @@ code.onkeydown = e => {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); run() }
   if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault()
-    code.setRangeText('  ',code.selectionStart,code.selectionEnd,'end')
+    code.setRangeText(INDENT,code.selectionStart,code.selectionEnd,'end')
     edit()
   }
 }
@@ -185,7 +203,7 @@ $('save').onclick = () => {
   link.href = URL.createObjectURL(new Blob([code.value], {type:'text/plain'}))
   link.download = picker.value + '.gpu'
   link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  setTimeout(() => URL.revokeObjectURL(link.href), DOWNLOAD_LIFETIME_MS)
 }
 $('expand').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('output').requestFullscreen()
 const requested = new URLSearchParams(location.search).get('example')

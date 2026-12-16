@@ -29,6 +29,40 @@ try {
     console.log(name, image.width, image.height, 'ok')
   }
   fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><script type="module" src="dist/wgpudl.js"></script><gpu-app src="app.gpu"></gpu-app>')
+  fs.copyFileSync(path.join(root, 'examples/robot.dae'), path.join(dir, 'robot.dae'))
+  // All three 3D examples must react to a drag even with the clock frozen.
+  for (const name of ['minecraft', 'skinning', 'menger']) {
+    fs.copyFileSync(path.join(root, 'examples', name + '.gpu'), path.join(dir, 'app.gpu'))
+    const { shots, log } = await runScenario(browser, dir, [
+      ['step', 1], ['shot', 'start'], ['down', 140, 90], ['move', 240, 110],
+      ['up', 240, 110], ['step', 1, 0], ['shot', 'turned'],
+    ])
+    for (const [msg] of log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
+    assert.ok(compare(shots.start.png, shots.turned.png).over > 1, name + ' must turn')
+    console.log(name, 'drag ok')
+  }
+  // Cross a chunk boundary, check the view on return, then jump and walk.
+  // A small canvas keeps the input simulation affordable in software.
+  const terrain = fs.readFileSync(path.join(root, 'examples/minecraft.gpu'), 'utf8')
+  fs.writeFileSync(path.join(dir, 'app.gpu'), terrain.replace('800, 600', '160, 120') +
+    '\non frame: hud("{chunk(cam.eye.x)} {cam.eye.y:.2} {cam.eye.z:.2} {grounded}")')
+  const flight = await runScenario(browser, dir, [
+    ['step', 1], ['shot', 'start'], ['keydown', 'KeyW'], ['step', 18, 50], ['keyup', 'KeyW'],
+    ['step', 1], ['shot', 'flew'], ['key', 'KeyR'], ['step', 1], ['shot', 'reset'],
+    ['key', 'KeyF'], ['step', 25, 50], ['shot', 'land'], ['key', 'Space'],
+    ['step', 4, 50], ['shot', 'jump'], ['step', 16, 50], ['shot', 'down'],
+    ['keydown', 'KeyD'], ['step', 2, 50], ['keyup', 'KeyD'], ['step', 1], ['shot', 'walk'],
+  ], {skipDraws: true})
+  for (const [msg] of flight.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
+  const state = name => flight.shots[name].text.split(' ')
+  assert.notEqual(state('start')[0], state('flew')[0])
+  assert.equal(compare(flight.shots.start.png, flight.shots.reset.png).any, 0)
+  assert.equal(state('land')[3], 'true')
+  assert.ok(Number(state('jump')[1]) > Number(state('land')[1]))
+  assert.deepEqual(state('down'), state('land'))
+  assert.notEqual(state('walk')[2], state('land')[2])
+  console.log('flight, chunk crossing, landing, jumping and walking ok')
+
   // Exercise the same record function on the CPU, then in a fragment shader.
   fs.writeFileSync(path.join(dir, 'app.gpu'), `canvas(32, 32)
 type Color = vec3
