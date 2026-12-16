@@ -27,6 +27,8 @@ Start with [Rings](examples/rings.gpu). Change `FREQUENCY` to 14 and watch the r
 
 The [Cornell box](examples/pathtracer.gpu) is a standalone path tracer with 100 lines of code, excluding blank lines and full-line comments. It traces up to ten bounces and accumulates one new sample per pixel each frame. Try changing `EMISSION`, drag to look around, scroll to zoom or press R to reset. The sample count restarts whenever the camera changes.
 
+[ReSTIR](examples/restir.gpu) lights a similar room in real time without averaging frames on screen. Each pixel keeps one lamp sample and one bounced-light sample, then trades them with its own past and its neighbors. Press 1, 2 and 3 to add each kind of reuse and watch the noise drop.
+
 The [editor](examples/playground.html) keeps a separate draft for each example in the current tab. **Reset** restores the selected example. **Download** saves the edited `.gpu` file. Link to a specific demo with [`?example=waves`](http://localhost:8000/examples/playground.html?example=waves).
 
 ## Try it

@@ -1,0 +1,212 @@
+// ReSTIR global illumination. Drag to orbit, scroll to zoom, R to reset.
+// Press 1 for one fresh sample per pixel, 2 to also reuse past frames
+// and 3 to also reuse neighboring pixels. Nothing is averaged on screen.
+//
+// A path tracer throws its samples away. ReSTIR keeps the good ones.
+// Each pixel owns a reservoir, which holds one sample of incoming light
+// and a weight that says how much that sample stands for. Merging two
+// reservoirs keeps one sample at random and favors the brighter one.
+canvas(600, 600, title: "ReSTIR")
+
+// The room is a cube centered on the origin. Measure it from the center
+// to a wall. The lamp is a glowing ball. Blocks list their two corners.
+ROOM := 3
+LAMP := (0, 2, 0); LAMP_RADIUS := .5
+EMISSION := (25, 16, 12)
+TALL_LOW := (.3, -3, .2); TALL_HIGH := (2.1, .6, 2)
+SHORT_LOW := (-2, -3, -1.6); SHORT_HIGH := (-.2, -1.2, .2)
+PLASTER := (.51, .515, .51)
+RIGHT_WALL := (.08, .36, .08); LEFT_WALL := (.5, .04, .043)
+
+// Reuse more frames or neighbors for less noise. Old samples react
+// slowly when light changes, and every neighbor costs several rays.
+HISTORY := 20             // Most frames one reservoir can stand for
+NEIGHBORS := 5; REACH := 16  // Pixels
+BOUNCES := 3
+EPSILON := .001           // Start rays this far off a surface
+TOLERANCE := .02          // Points this close count as the same place
+FACING := .9              // Normals this similar count as the same surface
+MISS := 1000; TINY := .000001
+
+// The room looks solid from inside and open from outside, so the camera
+// can stand back and see all of it.
+FOV := 45; START := (0, 0, -10)
+ORBIT_RATE := .005; WHEEL_RATE := .005
+STAGES := ["1 sample", "+ past frames", "+ neighbors"]
+let cam = camera(eye: START, fov: FOV), stage = 3
+on drag
+  cam.orbit((0, 1, 0), -mouse.dx * ORBIT_RATE)
+  cam.orbit(cam.right, -mouse.dy * ORBIT_RATE)
+on wheel: cam.dolly(mouse.wheel * WHEEL_RATE)
+on key "1", "2", "3": stage = num(key)
+on key "r": cam.reset()
+
+// Mix the pixel, the frame and a seed into a repeatable number in [0, 1).
+// Every random choice in a frame needs its own seed below FRAME_STEP.
+// A whole-number step would repeat faint patterns from frame to frame.
+HASH_SCALE := (.1031, .103, .0973); HASH_BIAS := 33.33
+FRAME_STEP := 61.7; FRAME_LOOP := 1024
+fn random(seed: float) -> float
+  let p = fract((fragCoord.xy, seed + FRAME_STEP * (frame % FRAME_LOOP)) * HASH_SCALE)
+  p += dot(p, p.yzx + HASH_BIAS)
+  return fract((p.x + p.y) * p.z)
+fn randomDirection(seed: float) -> vec3
+  let z = 2 * random(seed) - 1, a = tau * random(seed + 1)
+  return (sqrt(1 - z*z) * (cos(a), sin(a)), z)
+
+// What a ray ran into.
+struct Hit
+  t: float, point: vec3, normal: vec3
+  paint: vec3, lamp: bool
+
+// A ray is inside a block between its last entry and its first exit.
+fn block(from: vec3, dir: vec3, low: vec3, high: vec3) -> float
+  let a = (low - from) / dir, b = (high - from) / dir
+  let enter = max(min(a, b))
+  return enter if enter > 0 and enter < min(max(a, b)) else MISS
+fn faceOf(p: vec3, low: vec3, high: vec3) -> vec3
+  let q = (2*p - low - high) / (high - low)
+  return sign(q) * step(vec3(max(abs(q))), abs(q))
+
+// Find the nearest surface along a ray that travels in unit direction d.
+// TINY keeps rays that run along an axis from dividing by zero.
+fn trace(from: vec3, d: vec3) -> Hit
+  let dir = d + vec3(TINY)
+  let a = (-ROOM - from) / dir, b = (ROOM - from) / dir
+  let wall = min(max(a, b)), inRoom = max(min(a, b)) < wall and wall > 0
+  let tall = block(from, dir, TALL_LOW, TALL_HIGH), short = block(from, dir, SHORT_LOW, SHORT_HIGH)
+  let v = LAMP - from, along = dot(v, dir), disc = along*along - dot(v, v) + LAMP_RADIUS**2
+  let ball = along - sqrt(max(disc, 0)) if disc > 0 and along > 0 else MISS
+  let t = min(min(wall if inRoom else MISS, ball), min(tall, short)), p = from + t * dir
+  if t == ball: return Hit(t, p, (p - LAMP) / LAMP_RADIUS, vec3(0), t < MISS)
+  if t == tall: return Hit(t, p, faceOf(p, TALL_LOW, TALL_HIGH), PLASTER, false)
+  if t == short: return Hit(t, p, faceOf(p, SHORT_LOW, SHORT_HIGH), PLASTER, false)
+  let n = -faceOf(p, vec3(-ROOM), vec3(ROOM)), paint = PLASTER
+  if n.x > 0: paint = RIGHT_WALL
+  if n.x < 0: paint = LEFT_WALL
+  return Hit(t, p, n, paint, false)
+
+// One light sample. It can sit on the lamp or on a wall that the lamp
+// lights up. glow is the light leaving that point. weight is the area
+// the sample stands for and count is how many samples went into it.
+struct Reservoir
+  point: vec3, glow: vec3
+  weight: float, count: float
+
+// Light that leaves the sample, reaches h and bounces toward the camera.
+// It fades with distance and with slant at both ends. Trace a ray to
+// check that nothing stands in between.
+fn reflected(h: Hit, r: Reservoir) -> vec3
+  let v = r.point - h.point, d = unit(v)
+  if max(r.glow) <= 0 or dot(h.normal, d) <= 0: return vec3(0)
+  let seen = trace(h.point + EPSILON * h.normal, d)
+  if distance(seen.point, r.point) > TOLERANCE: return vec3(0)
+  return r.glow * h.paint / pi * dot(h.normal, d) * max(0, -dot(seen.normal, d)) / dot(v, v)
+// Brightness decides which samples are worth keeping. Eyes are most
+// sensitive to green and least to blue.
+EYE_RESPONSE := (.2126, .7152, .0722)
+fn value(h: Hit, r: Reservoir) -> float = dot(reflected(h, r), EYE_RESPONSE)
+
+// Keep one of two samples. a was found from h and b from other, which is
+// a neighbor or h itself one frame ago. Split the credit for each sample
+// between the two places by how brightly it lights them. Without that,
+// shadows next to a lit area turn too dark and corners sparkle.
+fn credit(mine: float, theirs: float) -> float = mine / max(mine + theirs, TINY)
+fn merge(h: Hit, a: Reservoir, other: Hit, b: Reservoir, seed: float) -> Reservoir
+  let valueA = value(h, a), valueB = value(h, b)
+  let shareA = valueA * a.weight * credit(a.count * valueA, b.count * value(other, a))
+  let shareB = valueB * b.weight * credit(b.count * value(other, b), a.count * valueB)
+  // Pick by share. Rescaling the weight keeps the average right
+  // whichever sample wins.
+  let total = shareA + shareB, count = a.count + b.count
+  if total <= 0: return Reservoir(a.point, vec3(0), 0, count)
+  if random(seed) * total < shareA: return Reservoir(a.point, a.glow, total / valueA, count)
+  return Reservoir(b.point, b.glow, total / valueB, count)
+
+// Pick a point on the half of the lamp that faces h. The sample stands
+// for that half, so its weight is the area of a hemisphere.
+fn lampSample(h: Hit, seed: float) -> Reservoir
+  let n = randomDirection(seed)
+  if dot(n, h.point - LAMP) < 0: n = -n
+  return Reservoir(LAMP + LAMP_RADIUS * n, EMISSION, tau * LAMP_RADIUS**2, 1)
+
+// A random unit vector added to the normal gives a diffuse bounce.
+fn bounce(h: Hit, seed: float) -> Hit
+  return trace(h.point + EPSILON * h.normal, unit((1 + EPSILON) * h.normal + randomDirection(seed)))
+
+// Follow a short path and add up the light that leaves its first point.
+fn glowAt(start: Hit, seed: float) -> vec3
+  let h = start, strength = vec3(1), glow = vec3(0)
+  for i in BOUNCES
+    let key = seed + 4*i, lamp = lampSample(h, key)
+    glow += strength * reflected(h, lamp) * lamp.weight
+    strength *= h.paint
+    h = bounce(h, key + 2)
+    if h.lamp: break
+  return glow
+
+// Look around for light reflected by another surface. The division
+// turns the chance of picking a direction into an area at the far end.
+fn bounceSample(h: Hit, seed: float) -> Reservoir
+  let far = bounce(h, seed), v = far.point - h.point, d = unit(v)
+  let slant = dot(h.normal, d) * -dot(far.normal, d)
+  if far.lamp or slant <= 0: return Reservoir(far.point, vec3(0), 0, 1)
+  return Reservoir(far.point, glowAt(far, seed + 2), pi * dot(v, v) / slant, 1)
+
+// Aim a ray through a pixel. uv runs from the top left corner.
+fn look(uv: vec2) -> Hit
+  let p = (2*uv - 1) * (1, -1) * tan(FOV * pi / 360)
+  return trace(cam.eye, unit(p.x * cam.right + p.y * cam.up - cam.back))
+
+// Pass 1 and pass 2 each save one reservoir per pixel. Lamp light and
+// bounced light stay apart because they add up instead of competing.
+// seen records where the pixel landed so the next frame can find it.
+struct Memory
+  seen: vec3, kept: Reservoir
+let before = cam.viewproj
+
+// Project a point through the last camera to find its old pixel.
+fn oldPixel(p: vec3) -> vec2
+  let clip = before * (p, 1)
+  return clip.xy / clip.w * (.5, -.5) + .5
+fn inside(uv: vec2) -> bool = min(uv) >= 0 and max(uv) < 1
+
+// Merge a fresh sample with the one this spot kept last frame. Skip
+// the old one if that pixel was looking at something else.
+fn remember(h: Hit, fresh: Reservoir, last: Memory, seed: float) -> Memory
+  let old = last.kept, same = distance(last.seen, h.point) < TOLERANCE * h.t / ROOM
+  if stage < 2 or frame == 0 or not same or not inside(oldPixel(h.point)): return Memory(h.point, fresh)
+  old.count = min(old.count, HISTORY)
+  return Memory(h.point, merge(h, fresh, h, old, seed))
+fn direct(uv: vec2) -> Memory
+  let h = look(uv)
+  return remember(h, lampSample(h, 0), previous(oldPixel(h.point)), 2)
+fn indirect(uv: vec2) -> Memory
+  let h = look(uv)
+  return remember(h, bounceSample(h, 3), previous(oldPixel(h.point)), 20)
+
+// Pass 3. Merge with random neighbors on the same flat surface, then
+// turn both winning samples into a color. Seeds below 21 belong to the
+// earlier passes. Each neighbor takes the next four.
+SEED := 21; DRAWS := 4
+DISPLAY_EXPONENT := .4545
+fn lit(uv: vec2) -> vec3
+  let h = look(uv), lamp = sample(direct, uv).kept, wall = sample(indirect, uv).kept
+  if h.lamp: return EMISSION
+  for i in NEIGHBORS
+    if stage < 3: break
+    let key = SEED + DRAWS*i, a = tau * random(key), far = REACH * sqrt(random(key + 1))
+    let spot = uv + far * (cos(a), sin(a)) / (width, height), other = look(spot)
+    let flat = abs(dot(other.point - h.point, h.normal)) < TOLERANCE and dot(other.normal, h.normal) > FACING
+    if not inside(spot) or not flat: continue
+    lamp = merge(h, lamp, other, sample(direct, spot).kept, key + 2)
+    wall = merge(h, wall, other, sample(indirect, spot).kept, key + 3)
+  return reflected(h, lamp) * lamp.weight + reflected(h, wall) * wall.weight
+fn display(uv: vec2) -> vec3
+  let color = lit(uv)
+  return (color / (1 + color)) ** DISPLAY_EXPONENT
+
+on frame
+  draw screen with display
+  before = cam.viewproj
+  hud(STAGES[stage - 1])

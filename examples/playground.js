@@ -10,6 +10,7 @@ const $ = id => document.getElementById(id)
 const code = $('code'), stage = $('stage'), picker = $('example')
 const examples = {
   pathtracer: ['Path tracer', 'Drag to look · Scroll to zoom · R to reset'],
+  restir: ['ReSTIR', '1–3 add sample reuse · Drag to orbit · Scroll to zoom · R to reset'],
   minecraft: ['Minecraft', 'Drag to look · WASD move · F fly/walk · Space rise/jump · Shift descend · R reset'],
   skinning: ['Skinning', 'Drag a bone to pose · Drag outside to orbit · Arrows twist · R reset'],
   menger: ['Menger sponge', '1–4 level · WASD move · Drag to look · Right-drag to spin'],

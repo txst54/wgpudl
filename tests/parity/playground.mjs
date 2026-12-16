@@ -39,7 +39,7 @@ try {
   await page.mouse.move(620, 360, { steps: 2 })
   await page.mouse.up()
   assert.ok(compare(first, await canvas.screenshot()).over > 10)
-  for (const name of ['minecraft','skinning','menger','waves','rings','echo','layers','trails']) {
+  for (const name of ['restir','minecraft','skinning','menger','waves','rings','echo','layers','trails']) {
     await picker.selectOption(name)
     await ready()
     assert.equal(await page.locator('gpu-app').count(), 1)
