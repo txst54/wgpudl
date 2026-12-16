@@ -1,13 +1,18 @@
 // Cornell box. Drag to look around, scroll to zoom, R to reset.
 canvas(720, 540, title: "Cornell box")
 let look = vec2(0), zoom = .94, restart = true
-on drag: look = clamp(look + mouse.delta * (.003,-.003), -.65, .65); restart = true
-on wheel: zoom = clamp(zoom * exp(.001 * mouse.wheel), .35, 1.2); restart = true
+on drag
+  look = clamp(look + mouse.delta * (.003,-.003), -.65, .65)
+  restart = true
+on wheel
+  zoom = clamp(zoom * exp(.001 * mouse.wheel), .35, 1.2)
+  restart = true
 on key "r": look = vec2(0); zoom = .94; restart = true
 
-let room = (1.35, 1, 1.35), lamp = (.46, .34), emission = (14, 12, 9)
-let lightCenter = (0, -.19)
+let room = (1.35, 1, 1.35), emission = (14, 12, 9)
+let lightCenter = (0, -.19), lamp = (.46, .34)
 let mirror = (-.60, -.46, -.49), glass = (.55, -.52, -.06)
+
 fn random(seed: float) -> float
   let p = fract((fragCoord.xy, seed) * (.1031, .103, .0973))
   p += dot(p, p.yzx + 33.33)
@@ -29,24 +34,27 @@ fn direct(p: vec3, n: vec3, seed: float) -> vec3
   let area = 4 * lamp.x * lamp.y
   return emission * area * max(0,dot(n,d)) * d.y / (pi * dot(v,v))
 
-// Cosine-weighted diffuse paths sample the lamp above. Only camera and specular paths add a lamp hit.
+// Only count lamp hits that direct lighting did not already sample.
 fn trace(d: vec3, seed: float) -> vec3
   let o = (0, 0, 1.34), weight = vec3(1), radiance = vec3(0), specular = true
   for bounce in 10
     let key = seed + 5*bounce, balls = nearest(o,d)
-    let planes = (room-sign(d)*o)/max(abs(d),vec3(.0000001)), wall = min(planes)
+    let planes = (room-sign(d)*o)/max(abs(d),vec3(.0000001))
+    let wall = min(planes)
     let t = min(wall,min(balls)), p = o+t*d
     if t == wall
       let n = -sign(d) * step(planes,vec3(t))
       if n.y < 0 and max(abs(p.xz-lightCenter)/lamp) < 1
         if specular: radiance += weight * emission
         break
-      let paint = (.79,.075,.045) if n.x > 0 else (.045,.56,.41) if n.x < 0 else vec3(.74)
+      let paint = vec3(.74)
+      if n.x > 0: paint = (.79,.075,.045)
+      if n.x < 0: paint = (.045,.56,.41)
       if n.y > 0 and (floor(4*p.x) + floor(4*p.z)) % 2 == 0: paint = vec3(.38)
       weight *= paint
       o = p + n*.0002
       radiance += weight * direct(o,n,key)
-      let z = 2*random(key+2)-1, a = tau*random(key+3)
+      let z = 1.999998*random(key+2)-.999999, a = tau*random(key+3)
       d = unit(n + (sqrt(1-z*z)*(cos(a),sin(a)),z))
       specular = false
     else
@@ -57,7 +65,8 @@ fn trace(d: vec3, seed: float) -> vec3
       else
         // Schlick reflection, Snell refraction and total internal reflection.
         let outward = unit(p-glass), entering = dot(d,outward) < 0
-        let n = outward if entering else -outward, eta = 1/1.5 if entering else 1.5
+        let n = outward if entering else -outward
+        let eta = 1/1.5 if entering else 1.5
         let c = clamp(-dot(d,n),0,1), k = 1 - eta*eta*(1-c*c)
         if k <= 0 or random(key+4) < .04 + .96*(1-c)**5: d = reflect(d,n)
         else: d = unit(eta*d + (eta*c-sqrt(k))*n)
@@ -73,8 +82,10 @@ fn accumulate(uv: vec2) -> Film
   let seed = count * 53, jitter = (random(seed),random(seed+1)) - .5
   let pixel = ((uv-.5)*(width,height) + jitter) * (2,-2)/height
   let forward = unit((look,-1)), right = unit(cross(forward,(0,1,0)))
-  let ray = unit(forward + zoom*(pixel.x*right + pixel.y*cross(right,forward)))
-  return Film(mix(old.mean,trace(ray,seed+2),1/count),count)
+  let up = cross(right,forward)
+  let ray = unit(forward + zoom*(pixel.x*right + pixel.y*up))
+  let light = trace(ray,seed+2)
+  return Film(light if restart else mix(old.mean,light,1/count),count)
 fn display(uv: vec2) -> vec3
   let color = sample(accumulate,uv).mean
   return (color / (1 + color)) ** .4545

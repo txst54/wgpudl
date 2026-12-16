@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wgpudl</title>
+<link rel="icon" href="../assets/icon.svg">
+<link rel="stylesheet" href="playground.css">
+<header>
+  <a href="https://github.com/txst54/wgpudl/tree/prototype">wgpudl</a>
+  <button id="reset" title="Restore original source">Reset</button>
+  <button id="save" title="Download the current .gpu file">Download</button>
+  <button id="theme" aria-label="Dark mode" aria-pressed="false" title="Switch theme">
+    <svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7.5 7.5 0 0 0 10 10Z"/></svg>
+  </button>
+</header>
+<div id="heading">
+  <select id="example" aria-label="Choose example"></select>
+  <svg viewBox="0 0 20 20"><path d="m4 7 6 6 6-6"/></svg>
+</div>
+<main>
+  <section>
+    <div id="editor">
+      <pre id="gutter" aria-hidden="true"></pre>
+      <pre id="paint" aria-hidden="true"></pre>
+      <textarea id="code" wrap="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-label="GPU source"></textarea>
+    </div>
+    <footer><span id="filename"></span><span id="lines"></span><span id="status" role="status"></span></footer>
+  </section>
+  <section id="output">
+    <div id="stage"></div>
+    <footer>
+      <span id="tips"></span>
+      <button id="expand" title="Toggle fullscreen" aria-label="Toggle fullscreen">
+        <svg viewBox="0 0 20 20"><path d="M3 8V3h5m4 0h5m0 5V3m0 9v5h-5m-4 0H3v-5"/></svg>
+      </button>
+    </footer>
+    <pre id="error" role="alert" hidden></pre>
+  </section>
+</main>
+<script type="module" src="playground.js"></script>
+</html>

@@ -104,6 +104,24 @@ draw screen with result
     assert.ok(Math.abs(first - value) <= 1, `${shot} expected ${value}, got ${first}`)
   }
   console.log('once-per-frame feedback ok')
+  // A smaller film keeps the 32-frame SwiftShader replay inexpensive.
+  const tracer = fs.readFileSync(path.join(root, 'examples/pathtracer.gpu'), 'utf8')
+  fs.writeFileSync(entry, tracer.replace('720, 540', '128, 96'))
+  const film = await runScenario(browser, dir, [
+    ['step', 1], ['shot', 'start'], ['step', 1], ['shot', 'second'],
+    ['step', 29], ['shot', 'later'], ['step', 1], ['shot', 'settled'],
+    ['down', 50, 40], ['move', 120, 60], ['up', 120, 60], ['step', 1], ['shot', 'moved'],
+    ['key', 'KeyR'], ['step', 1], ['shot', 'reset'],
+  ])
+  for (const [msg] of film.log) assert.doesNotMatch(msg, /^\[(error|uncaught|crash)\]/)
+  const {start, second, later, settled, moved, reset} = film.shots
+  assert.equal(settled.text, '32 spp')
+  assert.equal(moved.text, '1 spp')
+  assert.ok(compare(start.png, moved.png).over > 10)
+  assert.equal(compare(start.png, reset.png).any, 0)
+  assert.ok(compare(later.png, settled.png).over < compare(start.png, second.png).over)
+  console.log('progressive accumulation and camera reset ok')
+
   // Float data spans two planes. A third carries booleans and exact integers.
   const multi = `canvas(32, 32)
 struct Material

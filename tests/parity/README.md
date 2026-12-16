@@ -10,6 +10,7 @@ the npm dependencies and a checkout of that port with its submodule.
     npm ci --prefix tests/parity
     (cd tests/parity && npx playwright install chromium)
     node tests/parity/examples.mjs
+    node tests/parity/playground.mjs
     node tests/parity/run.mjs port menger --url-root ../cs354h-menger
     node tests/parity/run.mjs port cloth --url-root ../wasm-cloth-sim --skip-draws
     node tests/parity/loc.mjs ../cs354h-menger ../wasm-cloth-sim

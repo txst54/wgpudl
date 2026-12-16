@@ -13,6 +13,14 @@ draw screen with paint
 
 Here the slider and clock go straight into the first pass. The second reads its result. Replace `sample(rings, uv).r` with `rings(uv)` to compute the same expression inside one pass.
 
+## Playground
+
+Run `python3 -m http.server 8000` from this checkout and open the [playground](http://localhost:8000/examples/playground.html) in a WebGPU browser. Select the example name to switch demos. Edit the source alongside the live render. Changes run locally after half a second, or immediately with Ctrl/⌘ + Enter. A compilation error keeps the last successful preview visible.
+
+The [Cornell box](examples/pathtracer.gpu) is a standalone, 98-line path tracer. It traces up to ten bounces and accumulates one new sample per pixel each frame. Try changing `emission`, drag to look around, scroll to zoom or press R to reset. The sample count restarts whenever the camera changes.
+
+The [editor](examples/playground.html) keeps a separate draft for each example in the current tab. **Reset** restores the selected example. **Download** saves the edited `.gpu` file. Link to a specific demo with [`?example=waves`](http://localhost:8000/examples/playground.html?example=waves).
+
 ## Try it
 
 In an application Git repository, add the runtime once.
