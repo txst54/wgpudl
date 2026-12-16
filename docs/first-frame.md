@@ -46,9 +46,46 @@ Indentation groups the body. `let` gives an expression a name and `return` sends
 
 These coordinates describe a fraction of the image. At this size a move of `1 / width` is one horizontal pixel. Swap `red` and `green` in the return value. Predict which corner becomes green before you run it.
 
-## 3. Make the CPU change the picture
+## 3. Ask for an input by name
 
-The CPU runs your control code. It remembers a small amount of state and handles events. Give it one number to change, then let every fragment read the same number.
+Nothing in `paint` says that `uv` means a location. `draw` finds it by name. Replace the temporary code again and ask for a second input.
+
+```preview
+fn stripes(x: float) -> float = .5 + .5 * sin(60 * x)
+
+fn paint(pos: vec2, uv: vec2) -> vec3
+  let red = stripes(uv.x)
+  let green = length(pos)
+  return (red, green, 0)
+draw screen with paint
+```
+
+[Run step 3](https://clintwang.com/wgpudl?lesson=first-frame&step=3)
+
+You should see vertical stripes that turn greener toward the edges. The rectangle called `screen` offers two values at each corner. `uv` runs from 0 to 1. `pos` runs from -1 to 1 with zero at the center, so its length measures distance from the middle. Swap the order of the two inputs. The picture stays the same because names make the match.
+
+Now rename `uv` to `banana`, both in the input list and in the body. The preview reports ``mesh has no attribute `banana` ``. The rectangle has nothing by that name. Add it to the draw yourself.
+
+```text
+draw screen with paint, banana: (.5, .5)
+```
+
+It runs again, but every pixel receives the same pair and the stripes disappear. A name after the draw can supply anything you like.
+
+| Input name | Where the value comes from |
+| --- | --- |
+| `uv`, `pos` | The `screen` rectangle, or the mesh you draw |
+| `normal` and other mesh data | The mesh, if it carries that data |
+| A name written after the draw | The value you give it there |
+| The name of one of your functions | That function, run at each corner and blended across the triangle |
+
+The type must match too. A `screen` position is a `vec2`. A box lives in space, so its `pos` is a `vec3`.
+
+The input of `stripes` is called `x`, and that name is free. You call `stripes` yourself and hand it a number. Only a function given to `draw` gets its inputs by name. There is one more case to remember. [Neon rings](rings.md) uses `sample` to turn a function into its own full-screen pass. The renderer calls that function too, so its input goes back to being `uv`.
+
+## 4. Make the CPU change the picture
+
+The CPU runs your control code. It remembers a small amount of state and handles events. Give it one number to change, then let every fragment read the same number. Keep the canvas line and replace the rest.
 
 ```gpu
 param speed: float = 1 in 0..3
@@ -63,9 +100,9 @@ fn paint(uv: vec2) -> vec3
 draw screen with paint
 ```
 
-[Run step 3](https://clintwang.com/wgpudl?lesson=first-frame&step=3)
+[Run step 4](https://clintwang.com/wgpudl?lesson=first-frame&step=4)
 
-A slider appears. Set it to zero. The blue channel freezes at its current value because the CPU stops adding to `phase`. A `float` holds one number. `dt` is the elapsed time in seconds since the last frame. At 60 frames per second with speed 1, the CPU adds about 1/60 each frame. The line inside `paint` runs separately for each fragment, while `phase +=` runs once per frame.
+A slider appears. Set it to zero. The blue channel freezes at its current value because the CPU stops adding to `phase`. A `float` holds one number. `dt` is the elapsed time in seconds since the last frame. At 60 frames per second with speed 1, the CPU adds about 1/60 each frame. `paint` never lists `phase` as an input. A shader can read any top-level name directly, and built-in values such as `time` work the same way. The line inside `paint` runs separately for each fragment, while `phase +=` runs once per frame.
 
 ## What stays alive?
 

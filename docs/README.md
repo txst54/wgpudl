@@ -1,6 +1,6 @@
 # Learn wgpudl
 
-Start with [From one pixel to a frame](first-frame.md). In three short programs you will draw a solid color, locate a pixel and animate a picture. You can follow along in a browser with WebGPU. There is nothing to install.
+Start with [From one pixel to a frame](first-frame.md). In four short programs you will draw a solid color, locate a pixel, choose a shader’s inputs and animate a picture. You can follow along in a browser with WebGPU. There is nothing to install.
 
 ## How to use these lessons
 
