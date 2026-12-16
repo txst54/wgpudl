@@ -1,4 +1,5 @@
 import '../dist/wgpudl.js'
+import { checkpoints } from './tutorial.js'
 
 // Each key names a .gpu file next to this page. The first example
 // opens by default. The two strings supply the title and controls.
@@ -160,9 +161,12 @@ async function openExample() {
   $('tips').textContent = examples[name][1]
   code.disabled = $('reset').disabled = $('save').disabled = true
   try {
-    const response = await fetch(name + '.gpu')
+    const lesson = examples[name][2]
+    const response = await fetch(lesson ? '../docs/' + lesson.slug + '.md' : name + '.gpu')
     if (!response.ok) throw Error('Cannot load ' + name + '.gpu')
-    const source = await response.text()
+    const text = await response.text()
+    const source = lesson ? checkpoints(text)[lesson.step - 1] : text
+    if (!source) throw Error('This tutorial step is unavailable.')
     if (loadID !== id) return
     original = source
     let draft = drafts.get(name)
@@ -176,7 +180,9 @@ async function openExample() {
   } catch (err) { if (loadID === id) report(err.message) }
 }
 picker.onchange = () => {
-  history.replaceState(null, '', location.pathname + '?example=' + picker.value)
+  const lesson = examples[picker.value][2]
+  const query = lesson ? '?lesson=' + lesson.slug + '&step=' + lesson.step : '?example=' + picker.value
+  history.replaceState(null, '', location.pathname + query)
   openExample()
 }
 code.oninput = edit
@@ -206,6 +212,15 @@ $('save').onclick = () => {
   setTimeout(() => URL.revokeObjectURL(link.href), DOWNLOAD_LIFETIME_MS)
 }
 $('expand').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('output').requestFullscreen()
-const requested = new URLSearchParams(location.search).get('example')
-if (Object.hasOwn(examples,requested)) picker.value = requested
+// Tutorial drafts use a separate key so editing a step preserves the full demo.
+const query = new URLSearchParams(location.search)
+const requested = query.get('example'), slug = query.get('lesson'), step = Number(query.get('step'))
+if ((slug === 'first-frame' || Object.hasOwn(examples, slug)) && Number.isSafeInteger(step) && step > 0) {
+  const key = slug + '-' + step
+  const title = (examples[slug]?.[0] ?? 'First frame') + ' · Step ' + step
+  examples[key] = [title, 'Tutorial checkpoint · Edit to experiment', {slug, step}]
+  picker.add(new Option(title, key))
+  picker.value = key
+  $('tutorials').href = 'https://clintwang.com/wgpudl/docs/' + slug
+} else if (Object.hasOwn(examples, requested)) picker.value = requested
 openExample()

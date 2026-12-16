@@ -14,7 +14,7 @@ header, footer, #heading { display: flex; align-items: center; gap: 24px }
 a, button, select { color: inherit; background: none; text-decoration: none; text-transform: uppercase; font: inherit; padding: 6px 0; border: 0; cursor: pointer }
 button:hover, a:hover, select:hover { color: var(--gray) }
 button { display: grid; place-items: center }
-header a, #tips { margin-right: auto }
+header a:first-child, #tips { margin-right: auto }
 svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round }
 .dark #theme svg { fill: currentColor }
 #heading { margin: 34px 0 28px; gap: 0 }
@@ -48,6 +48,7 @@ gpu-app > div { max-width: 90%; overflow: auto }
 .comment { color: var(--gray) } .keyword { color: var(--keyword) } .number { color: var(--number) }
 .type, .string { color: var(--type) } .fn { color: var(--fn) }
 /* On small screens keep the preview above the editable source. */
+@media(max-width: 430px) { header { flex-wrap: wrap } }
 @media(max-width: 850px) {
   body { padding: 12px 18px; font-size: 13px }
   header { gap: 16px } #heading { margin: 8px 0 14px }

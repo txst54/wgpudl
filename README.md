@@ -15,6 +15,8 @@ Here the slider and clock go straight into the first pass. The second reads its 
 
 ## Playground
 
+[Learn wgpudl from the first pixel](docs/README.md) or [run the interactive tutorials](https://clintwang.com/wgpudl/docs).
+
 Run `python3 -m http.server 8000` from this checkout and open the [playground](http://localhost:8000/examples/playground.html) in a WebGPU browser. Select the example name to switch demos. Edit the source alongside the live render. Changes run locally after half a second, or immediately with Ctrl/⌘ + Enter. A compilation error keeps the last successful preview visible.
 
 Start with [Rings](examples/rings.gpu). Change `FREQUENCY` to 14 and watch the rings spread apart. The examples use uppercase names for read-only settings defined with `:=`. Use `param` for a slider and `let` for state that can change. Comments beginning with `//` explain each step.
@@ -32,7 +34,7 @@ The [editor](examples/playground.html) keeps a separate draft for each example i
 In an application Git repository, add the runtime once.
 
 ```sh
-git submodule add -b prototype https://github.com/txst54/wgpudl.git wgpudl
+git submodule add -b main https://github.com/txst54/wgpudl.git wgpudl
 ```
 
 If you cloned an app that already includes the submodule, run `git submodule update --init --recursive` instead. The browser loads the prebuilt files in `wgpudl/dist/`.
